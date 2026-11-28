@@ -4,6 +4,7 @@ import React from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useCafe } from '../context/CafeContext';
 import { formatOrderType } from '../utils/translations';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface OrderItem {
   id?: number;
@@ -53,6 +54,8 @@ export default function ReceiptModal({ order, onClose }: ReceiptModalProps) {
   const cafeName = t(cafeSettings.cafe_name || 'Buna Hub');
   const birr = language === 'am' ? 'ብር' : 'ETB';
 
+  useBodyScrollLock(Boolean(order));
+
   if (!order) return null;
 
   const ref = order.order_number || `ORD-${order.id}`;
@@ -93,8 +96,8 @@ ${t('Thank you for visiting')} ${cafeName}!
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 animate-fade-in">
-      <div className=" bg-surface-2 border border-[var(--border)] rounded-2xl p-6 max-w-sm w-full shadow-2xl space-y-4 text-[var(--text)] relative">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 animate-fade-in overscroll-contain">
+      <div className=" bg-surface-2 border border-[var(--border)] rounded-2xl p-6 max-w-sm w-full shadow-2xl space-y-4 text-[var(--text)] relative max-h-[92vh] overflow-y-auto overscroll-contain">
         {/* Header Bar */}
         <div className="flex items-center justify-between border-b border-dashed border-[var(--border)] pb-3">
           <div className="flex items-center gap-2">
@@ -137,7 +140,7 @@ ${t('Thank you for visiting')} ${cafeName}!
             <p>{t('Phone:')} <span className="text-[var(--text)]">{order.contact_phone}</span></p>
           </div>
 
-          <div className="space-y-1.5 py-1 border-b border-dashed border-[var(--border)] max-h-48 overflow-y-auto pr-1">
+          <div className="space-y-1.5 py-1 border-b border-dashed border-[var(--border)] max-h-48 overflow-y-auto overscroll-contain pr-1">
             {order.items.map((item, idx) => (
               <div key={idx} className="flex justify-between items-center text-[11px]">
                 <span className="truncate max-w-[180px]">

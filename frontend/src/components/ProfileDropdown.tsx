@@ -9,6 +9,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { apiFetch } from '../lib/api';
 import EthiopianPhoneInput from './EthiopianPhoneInput';
 import { TextSize, getSavedTextSize, applyTextSize } from '../utils/textSize';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface ProfileDropdownProps {
   onOpenSignIn?: () => void;
@@ -38,6 +39,7 @@ export default function ProfileDropdown({
 
   // Edit Profile Modal State
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  useBodyScrollLock(isEditModalOpen);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
@@ -487,9 +489,9 @@ export default function ProfileDropdown({
 
       {/* INLINE EDIT PROFILE MODAL RENDERED IN BODY VIA PORTAL SO IT CENTERS IN THE MIDDLE */}
       {mounted && isEditModalOpen && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in overscroll-contain">
           <div
-            className="w-full max-w-md bg-surface-2 border border-[var(--border)] rounded-[24px] shadow-2xl overflow-hidden p-6 text-[var(--text)] relative my-auto animate-scale-up"
+            className="w-full max-w-md bg-surface-2 border border-[var(--border)] rounded-[24px] shadow-2xl overflow-y-auto overscroll-contain max-h-[92vh] p-6 text-[var(--text)] relative my-auto animate-scale-up"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}

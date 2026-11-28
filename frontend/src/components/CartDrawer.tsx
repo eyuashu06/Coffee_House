@@ -7,6 +7,7 @@ import { useCafe } from '../context/CafeContext';
 import { apiFetch } from '../lib/api';
 import AuthModal from './AuthModal';
 import PaymentModal from './PaymentModal';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 export type OrderType = 'DELIVERY' | 'PICKUP' | 'DINE_IN';
 
@@ -320,15 +321,17 @@ export default function CartDrawer({
     }
   };
 
+  useBodyScrollLock(isOpen);
+
   if (!isOpen) return null;
 
   return (
     <>
-      <div className="fixed inset-0 z-[90] flex justify-end">
+      <div className="fixed inset-0 z-[90] flex justify-end overscroll-contain">
         {/* Overlay Backdrop */}
         <div 
           onClick={onClose}
-          className="fixed inset-0 bg-black/70 transition-opacity" 
+          className="fixed inset-0 bg-black/70 transition-opacity overscroll-contain" 
         />
 
         {/* Slide-over Drawer Panel */}
@@ -360,7 +363,7 @@ export default function CartDrawer({
           )}
 
           {/* Content Body */}
-          <div className="flex-1 p-5 overflow-y-auto space-y-4">
+          <div className="flex-1 p-5 overflow-y-auto overscroll-contain space-y-4">
             {orderSuccess ? (
                 <div className="text-center py-12 px-4 space-y-4">
                   <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto border border-emerald-500/40">
@@ -516,7 +519,7 @@ export default function CartDrawer({
                 {/* Contact Information & Phone Verification */}
                 {!user ? (
                   <div className="p-3.5 rounded-xl bg-surface border border-[var(--border)] space-y-2.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[10px] uppercase tracking-[0.08em] text-[var(--muted)] font-bold flex items-center gap-1.5">
                         <i className="ph ph-phone text-sm text-[var(--accent)]"></i>
                         {t('Contact & Phone Verification')}
@@ -527,10 +530,10 @@ export default function CartDrawer({
                           setAuthMode('LOGIN');
                           setIsAuthRequiredOpen(true);
                         }}
-                        className="text-[11px] text-[var(--accent)] hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                        className="text-[11px] text-[var(--accent)] hover:underline font-semibold flex items-center gap-1 cursor-pointer shrink-0"
                       >
                         <i className="ph ph-sign-in text-xs"></i>
-                        <span>{t('Sign in to use saved details')}</span>
+                        <span>{t('Sign In')}</span>
                       </button>
                     </div>
 

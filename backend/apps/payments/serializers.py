@@ -73,9 +73,12 @@ class PaymentSerializer(serializers.ModelSerializer):
         )
 
 
+INITIALIZE_METHOD_CHOICES = tuple(Payment.METHOD_CHOICES) + (('other', 'Other Bank / Wallet'),)
+
+
 class InitializePaymentSerializer(serializers.Serializer):
     order_id = serializers.IntegerField()
-    payment_method = serializers.ChoiceField(choices=Payment.METHOD_CHOICES, default='telebirr')
+    payment_method = serializers.ChoiceField(choices=INITIALIZE_METHOD_CHOICES, default='telebirr')
     phone_number = serializers.CharField(required=False, allow_blank=True)
     transaction_reference = serializers.CharField(required=False, allow_blank=True)
     frontend_url = serializers.CharField(required=False, allow_blank=True)

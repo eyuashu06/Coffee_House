@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { MenuItem } from '../app/page';
 import { useLanguage } from '../context/LanguageContext';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 export interface SelectedVariant {
   id: number;
@@ -54,6 +55,8 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
       setAddOns([]);
     }
   }, [isOpen]);
+
+  useBodyScrollLock(isOpen && Boolean(item));
 
   if (!isOpen || !item) return null;
 
@@ -109,7 +112,7 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 animate-fade-in">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 animate-fade-in overscroll-contain">
       <div className="relative w-full max-w-md bg-surface border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
         {/* Header image */}
         <div className="h-44 w-full relative shrink-0">
@@ -135,7 +138,7 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
         </div>
 
         {/* Step 1 - options */}
-        <div className="px-5 py-4 space-y-5 overflow-y-auto flex-1">
+        <div className="px-5 py-4 space-y-5 overflow-y-auto overscroll-contain flex-1">
           <p className="text-[11px] uppercase tracking-wider text-[var(--muted)] font-bold">
             {t('Step 1 · Choose your options')}
           </p>

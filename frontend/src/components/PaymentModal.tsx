@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useCafe } from '../context/CafeContext';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import EthiopianPhoneInput from './EthiopianPhoneInput';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface PaymentModalProps {
   isOpen: boolean;
@@ -32,6 +33,7 @@ type PaymentMethodId =
   | 'cbebirr'
   | 'awashbirr'
   | 'ebirr'
+  | 'other'
   | 'cash'
   | 'card'
   | 'mpesa';
@@ -47,13 +49,36 @@ interface PaymentAccount {
   is_active: boolean;
 }
 
-const PAYMENT_METHODS: { id: PaymentMethodId; name: string; icon: string; category: string }[] = [
-  { id: 'telebirr', name: 'Telebirr', icon: 'smartphone', category: 'digital' },
-  { id: 'cbebirr', name: 'CBE Birr / CBE', icon: 'account_balance', category: 'digital' },
-  { id: 'awashbirr', name: 'Awash Bank / Birr', icon: 'payments', category: 'digital' },
-  { id: 'ebirr', name: 'E-Birr', icon: 'credit_score', category: 'digital' },
-  { id: 'cash', name: 'Cash (Delivery/Onsite/Table)', icon: 'local_atm', category: 'cash' },
-  { id: 'card', name: 'Chapa Online (Card/Bank)', icon: 'open_in_new', category: 'online' },
+const DIGITAL_METHOD_CATALOG: Record<string, { name: string; icon: string }> = {
+  telebirr: { name: 'Telebirr', icon: 'smartphone' },
+  cbebirr: { name: 'CBE Birr / CBE', icon: 'account_balance' },
+  awashbirr: { name: 'Awash Bank / Birr', icon: 'payments' },
+  ebirr: { name: 'E-Birr', icon: 'credit_score' },
+  mpesa: { name: 'M-Pesa', icon: 'phone_android' },
+  other: { name: 'Other Bank / Wallet', icon: 'account_balance' },
+};
+
+const MANUAL_TRANSFER_METHODS = new Set<string>([
+  'telebirr',
+  'cbebirr',
+  'awashbirr',
+  'ebirr',
+  'mpesa',
+  'other',
+]);
+
+interface SelectableMethodOption {
+  key: string;
+  id: PaymentMethodId;
+  accountId: number | null;
+  name: string;
+  icon: string;
+  category: 'digital' | 'cash' | 'online';
+}
+
+const FIXED_PAYMENT_METHODS: SelectableMethodOption[] = [
+  { key: 'cash', id: 'cash', accountId: null, name: 'Cash (Delivery/Onsite/Table)', icon: 'local_atm', category: 'cash' },
+  { key: 'card', id: 'card', accountId: null, name: 'Chapa Online (Card/Bank)', icon: 'open_in_new', category: 'online' },
 ];
 
 export default function PaymentModal({
@@ -68,7 +93,8 @@ export default function PaymentModal({
   const { t, language } = useLanguage();
   const { settings: cafeSettings } = useCafe();
   const { user } = useAuth();
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('telebirr');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('cash');
+  const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
 
   // Auto-detect and pre-populate phone number
   const [phone, setPhone] = useState(() => {
@@ -81,6 +107,7 @@ export default function PaymentModal({
   const [receiptBase64, setReceiptBase64] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [accounts, setAccounts] = useState<PaymentAccount[]>([]);
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
   const [existingPaymentState, setExistingPaymentState] = useState<'paid' | 'settling' | null>(null);
@@ -140,20 +167,70 @@ export default function PaymentModal({
           .catch(() => {});
       }
 
-      // Load payment accounts managed by admin
-      apiFetch('/api/v1/payments/accounts/')
-        .then((res) => res.json())
+      // Load active payment accounts managed by admin/manager dynamically
+      setAccountsLoaded(false);
+      apiFetch('/api/v1/payments/accounts/', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
-          const list = Array.isArray(data) ? data : data.results || [];
+          if (!data) return;
+          const list: PaymentAccount[] = Array.isArray(data) ? data : data.results || [];
           setAccounts(list);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setAccountsLoaded(true));
     }
   }, [isOpen, orderId]);
 
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => a.is_active !== false),
+    [accounts]
+  );
+
+  const selectableMethods = useMemo<SelectableMethodOption[]>(() => {
+    const digitalOptions: SelectableMethodOption[] = activeAccounts.map((acc) => {
+      const catalog = DIGITAL_METHOD_CATALOG[acc.method];
+      const label = acc.bank_name?.trim() || catalog?.name || acc.method_display || acc.method;
+      return {
+        key: `account-${acc.id}`,
+        id: acc.method as PaymentMethodId,
+        accountId: acc.id,
+        name: label,
+        icon: catalog?.icon || 'payments',
+        category: 'digital',
+      };
+    });
+    return [...digitalOptions, ...FIXED_PAYMENT_METHODS];
+  }, [activeAccounts]);
+
+  useEffect(() => {
+    if (!isOpen || !accountsLoaded) return;
+    if (paymentMethod === 'cash' || paymentMethod === 'card') {
+      if (selectedAccountId !== null) setSelectedAccountId(null);
+      return;
+    }
+    const matching = activeAccounts.find((a) =>
+      selectedAccountId !== null ? a.id === selectedAccountId : a.method === paymentMethod
+    );
+    if (matching) {
+      if (selectedAccountId !== matching.id) setSelectedAccountId(matching.id);
+      return;
+    }
+    if (activeAccounts.length > 0) {
+      setPaymentMethod(activeAccounts[0].method as PaymentMethodId);
+      setSelectedAccountId(activeAccounts[0].id);
+    } else {
+      setPaymentMethod('cash');
+      setSelectedAccountId(null);
+    }
+  }, [isOpen, accountsLoaded, activeAccounts, paymentMethod, selectedAccountId]);
+
+  useBodyScrollLock(isOpen);
+
   if (!isOpen) return null;
 
-  const currentAccount = accounts.find((a) => a.method === paymentMethod);
+  const currentAccount = activeAccounts.find((a) =>
+    selectedAccountId !== null ? a.id === selectedAccountId : a.method === paymentMethod
+  );
   const officialContactPhone = cafeSettings?.primary_phone || '+251 11 555 0148';
 
   const handleCopyAccount = (number: string) => {
@@ -224,7 +301,7 @@ export default function PaymentModal({
     setError(null);
 
     // Flexible Validation: customer can provide EITHER a transaction code / link OR a receipt file
-    const isManualDigital = ['telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa'].includes(paymentMethod);
+    const isManualDigital = MANUAL_TRANSFER_METHODS.has(paymentMethod);
     const hasCode = transactionRef.trim().length >= 4 && !transactionRef.startsWith('Receipt:');
     const hasFile = Boolean(receiptFile);
 
@@ -306,8 +383,8 @@ export default function PaymentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/80 animate-fade-in">
-      <div className="relative w-[95%] sm:w-full max-w-lg my-auto bg-surface-2 border border-[var(--border)] rounded-2xl shadow-2xl p-5 sm:p-6 text-[var(--text)] max-h-[92vh] overflow-y-auto">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/80 animate-fade-in overscroll-contain">
+      <div className="relative w-[95%] sm:w-full max-w-lg my-auto bg-surface-2 border border-[var(--border)] rounded-2xl shadow-2xl p-5 sm:p-6 text-[var(--text)] max-h-[92vh] overflow-y-auto overscroll-contain">
         {/* Header */}
         <div className="flex items-center justify-between pb-3.5 border-b border-[var(--border)]">
           <div className="flex items-center gap-2.5">
@@ -386,26 +463,41 @@ export default function PaymentModal({
               {t('Select Payment Method')}
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {PAYMENT_METHODS.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPaymentMethod(m.id)}
-                  className={`p-2.5 rounded-xl border text-left flex flex-col gap-1 transition-all cursor-pointer ${
-                    paymentMethod === m.id
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] shadow-sm ring-1 ring-[var(--accent)]/40 font-bold'
-                      : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:bg-[var(--border)]/20 hover:text-[var(--text)]'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-xl">{m.icon}</span>
-                  <span className="text-xs truncate">{t(m.name)}</span>
-                </button>
-              ))}
+              {!accountsLoaded && (
+                <div className="col-span-2 sm:col-span-3 py-2 text-[11px] text-[var(--muted)] flex items-center gap-2">
+                  <span className="inline-block w-3.5 h-3.5 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
+                  <span>{t('Loading payment methods...')}</span>
+                </div>
+              )}
+              {accountsLoaded && selectableMethods.map((m) => {
+                const isSelected =
+                  m.accountId !== null
+                    ? selectedAccountId === m.accountId && paymentMethod === m.id
+                    : selectedAccountId === null && paymentMethod === m.id;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod(m.id);
+                      setSelectedAccountId(m.accountId);
+                    }}
+                    className={`p-2.5 rounded-xl border text-left flex flex-col gap-1 transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] shadow-sm ring-1 ring-[var(--accent)]/40 font-bold'
+                        : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:bg-[var(--border)]/20 hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-xl">{m.icon}</span>
+                    <span className="text-xs truncate">{t(m.name)}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Account Details for Manual Digital Payments (Telebirr, CBE, Awash, E-Birr) */}
-          {['telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa'].includes(paymentMethod) && (
+          {/* Account Details for Manual Digital Payments */}
+          {MANUAL_TRANSFER_METHODS.has(paymentMethod) && (
             <div className="p-3.5 rounded-xl bg-surface border border-[var(--border)] space-y-3 animate-fade-in">
               <div className="flex items-center justify-between pb-2 border-b border-[var(--border)]/60">
                 <span className="text-xs font-bold text-[var(--accent)] flex items-center gap-1.5">

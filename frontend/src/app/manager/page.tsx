@@ -23,6 +23,7 @@ import {
   DEFAULT_DINING_SLIDES,
 } from '../../context/CafeContext';
 import AssistantChat from '../../components/AssistantChat';
+import { useBodyScrollLock } from '../../utils/useBodyScrollLock';
 
 interface OrderItem {
   id: number;
@@ -566,6 +567,21 @@ export default function ManagerDashboard() {
     url: string;
     type: 'pdf' | 'image';
   } | null>(null);
+
+  useBodyScrollLock(
+    Boolean(
+      isItemModalOpen ||
+      deleteConfirmItem ||
+      isLocationModalOpen ||
+      deleteConfirmLocation ||
+      deleteConfirmAccount ||
+      isAccountModalOpen ||
+      rejectOrder ||
+      viewingReceipt ||
+      isMobileMoreOpen ||
+      isEventModalOpen
+    )
+  );
 
   // Reports state
   const [reportData, setReportData] = useState<RevenueReport | null>(null);
@@ -4669,8 +4685,8 @@ export default function ManagerDashboard() {
 
       {/* MENU ITEM ADD / EDIT MODAL */}
       {isItemModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-lg w-full p-6 shadow-2xl space-y-4 my-8 text-[var(--text)] animate-fade-in">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto overscroll-contain">
+          <div className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-lg w-full p-6 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto overscroll-contain text-[var(--text)] animate-fade-in">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
               <h3 className="font-display text-[20px] text-[var(--text)]">
                 {editingItem ? t('Edit Menu Item') : t('Add Menu Item')}
@@ -4956,7 +4972,7 @@ export default function ManagerDashboard() {
 
       {/* MENU ITEM DELETE CONFIRM MODAL */}
       {deleteConfirmItem && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain">
           <div className="bg-surface-2 border border-red-300 dark:border-red-900/60 rounded-[22px] max-w-sm w-full p-6 shadow-2xl space-y-4 text-center text-[var(--text)] animate-fade-in">
             <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-950/70 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto text-2xl">
               <i className="ph ph-warning-octagon"></i>
@@ -4998,8 +5014,8 @@ export default function ManagerDashboard() {
 
       {/* BRANCH ADD / EDIT MODAL */}
       {isLocationModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-lg w-full p-6 shadow-2xl space-y-4 my-8 text-[var(--text)] animate-fade-in">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto overscroll-contain">
+          <div className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-lg w-full p-6 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto overscroll-contain text-[var(--text)] animate-fade-in">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
               <h3 className="font-display text-[20px] text-[var(--text)]">
                 {editingLocation ? t('Edit Branch') : t('Add Branch')}
@@ -5146,7 +5162,7 @@ export default function ManagerDashboard() {
 
       {/* BRANCH DELETE CONFIRM MODAL */}
       {deleteConfirmLocation && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain">
           <div className="bg-surface-2 border border-red-300 dark:border-red-900/60 rounded-[22px] max-w-sm w-full p-6 shadow-2xl space-y-4 text-center text-[var(--text)] animate-fade-in">
             <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-950/70 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto text-2xl">
               <i className="ph ph-warning-octagon"></i>
@@ -5188,7 +5204,7 @@ export default function ManagerDashboard() {
 
       {/* PAYMENT ACCOUNT DELETE CONFIRM MODAL */}
       {deleteConfirmAccount && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain">
           <div className="bg-surface-2 border border-red-300 dark:border-red-900/60 rounded-[22px] max-w-sm w-full p-6 shadow-2xl space-y-4 text-center text-[var(--text)] animate-fade-in">
             <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-950/70 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto text-2xl">
               <i className="ph ph-warning-octagon"></i>
@@ -5231,8 +5247,8 @@ export default function ManagerDashboard() {
 
       {/* PAYMENT ACCOUNT ADD / EDIT MODAL */}
       {isAccountModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-md w-full p-6 shadow-2xl space-y-4 my-8 text-[var(--text)] animate-fade-in">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto overscroll-contain">
+          <div className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-md w-full p-6 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto overscroll-contain text-[var(--text)] animate-fade-in">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
               <h3 className="font-display text-[20px] text-[var(--text)]">
                 {editingAccount ? t('Edit Payment Account', 'የክፍያ ሂሳብ አርትዕ') : t('Add Payment Account', 'አዲስ የክፍያ ሂሳብ ጨምር')}
@@ -5371,7 +5387,7 @@ export default function ManagerDashboard() {
       {/* PAYMENT REJECTION MODAL */}
       {rejectOrder && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-fade-in"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto overscroll-contain animate-fade-in"
           onClick={() => {
             if (!isRejectingPayment) setRejectOrder(null);
           }}
@@ -5379,7 +5395,7 @@ export default function ManagerDashboard() {
           <div
             role="dialog"
             aria-modal="true"
-            className="bg-surface-2 border border-red-500/30 rounded-[22px] max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4 text-[var(--text)] relative"
+            className="bg-surface-2 border border-red-500/30 rounded-[22px] max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto overscroll-contain text-[var(--text)] relative"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
@@ -5531,7 +5547,7 @@ export default function ManagerDashboard() {
 
         return (
           <div
-            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-fade-in"
+            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain animate-fade-in"
             onClick={() => setViewingReceipt(null)}
           >
             <div
@@ -5645,7 +5661,7 @@ export default function ManagerDashboard() {
               </div>
 
               {/* Receipt Preview Body (Image / PDF) */}
-              <div className="flex-1 overflow-y-auto rounded-xl border border-[var(--border)] bg-surface p-2 flex items-center justify-center min-h-[300px]">
+              <div className="flex-1 overflow-y-auto overscroll-contain rounded-xl border border-[var(--border)] bg-surface p-2 flex items-center justify-center min-h-[300px]">
                 {isPdf ? (
                   <iframe
                     src={viewingReceipt.url}
@@ -5811,11 +5827,11 @@ export default function ManagerDashboard() {
       {/* MOBILE "MORE" TOOLS BOTTOM SHEET MODAL */}
       {isMobileMoreOpen && (
         <div 
-          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-sm animate-fade-in md:hidden"
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-sm animate-fade-in md:hidden overscroll-contain"
           onClick={() => setIsMobileMoreOpen(false)}
         >
           <div 
-            className="bg-surface-2 border-t border-[var(--border)] rounded-t-[24px] p-5 space-y-4 max-h-[85vh] overflow-y-auto shadow-2xl"
+            className="bg-surface-2 border-t border-[var(--border)] rounded-t-[24px] p-5 space-y-4 max-h-[85vh] overflow-y-auto overscroll-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
@@ -5882,11 +5898,11 @@ export default function ManagerDashboard() {
       {/* EVENT / AD / DISCOUNT MODAL */}
       {isEventModalOpen && (
         <div
-          className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto overscroll-contain"
           onClick={() => setIsEventModalOpen(false)}
         >
           <div
-            className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-lg w-full p-6 shadow-2xl space-y-4 my-auto max-h-[92vh] overflow-y-auto"
+            className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-lg w-full p-6 shadow-2xl space-y-4 my-auto max-h-[92vh] overflow-y-auto overscroll-contain"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">

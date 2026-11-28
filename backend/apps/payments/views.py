@@ -42,6 +42,7 @@ MOCK_TEST_PHONES = {
 #: 'card' is always routed to the real Chapa hosted checkout so the customer
 #: actually gets redirected to the payment page.
 MOCK_METHODS = {'telebirr', 'cbebirr', 'mpesa', 'awashbirr', 'ebirr'}
+MANUAL_TRANSFER_METHODS = {'telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa', 'other'}
 
 #: Chapa only allows letters, numbers, hyphens, underscores, spaces and dots in
 #: customization title/description (an order number like "ORD-2026#1234" breaks it).
@@ -242,7 +243,7 @@ class InitializePaymentView(APIView):
 
         # Check if there is already an active pending payment being verified
         active_pending = order.payments.filter(status='PENDING').order_by('-created_at').first()
-        if active_pending and payment_method in {'telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa', 'cash'}:
+        if active_pending and payment_method in (MANUAL_TRANSFER_METHODS | {'cash'}):
             payment = active_pending
             payment.payment_method = payment_method
             payment.phone_number = clean_phone
@@ -314,9 +315,9 @@ class InitializePaymentView(APIView):
                 'test_mode': True,
             }, status=status.HTTP_200_OK)
 
-        # ── Manual Digital Transfers (Telebirr, CBE, Awash, E-Birr, M-Pesa) ─
+        # ── Manual Digital Transfers (Telebirr, CBE, Awash, E-Birr, M-Pesa, Other) ─
         # User transfers to designated account number and submits confirmation code or receipt.
-        if payment_method in {'telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa'}:
+        if payment_method in MANUAL_TRANSFER_METHODS:
             receipt_base64 = request.data.get('receipt_base64', '')
             original_filename = request.data.get('original_filename', '')
             payment.transaction_reference = transaction_reference
@@ -565,7 +566,7 @@ def is_manual_transfer(payment):
     Returns True if the payment is a manual bank transfer submitted with receipt
     or customer reference, awaiting manager approval or bank verification.
     """
-    if payment.payment_method not in {'telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa'}:
+    if payment.payment_method not in MANUAL_TRANSFER_METHODS:
         return False
     if payment.checkout_url or payment.chapa_reference:
         return False

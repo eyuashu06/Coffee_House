@@ -206,13 +206,13 @@ export default function NotificationsDropdown() {
         <>
           {/* Mobile backdrop for easy dismissal */}
           <div
-            className="fixed inset-0 bg-black/60 z-[9998] sm:hidden"
+            className="fixed inset-0 bg-black/60 z-[9998] sm:hidden overscroll-contain touch-none"
             onClick={(e) => {
               e.stopPropagation();
               setIsOpen(false);
             }}
           />
-          <div className="fixed inset-x-2.5 top-16 sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-96 max-h-[80vh] sm:max-h-[480px] overflow-y-auto bg-surface-2 border border-[var(--border)] rounded-2xl shadow-2xl py-2 z-[9999] animate-fade-in backdrop-blur-xl">
+          <div className="fixed inset-x-2.5 top-16 sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-96 max-h-[80vh] sm:max-h-[480px] overflow-y-auto overscroll-contain bg-surface-2 border border-[var(--border)] rounded-2xl shadow-2xl py-2 z-[9999] animate-fade-in backdrop-blur-xl">
             {/* Header */}
             <div className="px-4 py-2.5 border-b border-[var(--border)] flex justify-between items-center sticky top-0 bg-surface-2/95 backdrop-blur-sm z-10">
               <div className="flex items-center gap-2">

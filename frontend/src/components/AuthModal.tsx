@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import EthiopianPhoneInput from './EthiopianPhoneInput';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -97,6 +98,8 @@ export default function AuthModal({
       setSuccess(null);
     }
   }, [isOpen, initialMode]);
+
+  useBodyScrollLock(isOpen);
 
   if (!isOpen) return null;
 
@@ -360,9 +363,9 @@ export default function AuthModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 animate-fade-in overflow-y-auto">
+    <div className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-4 bg-black/80 animate-fade-in overflow-y-auto overscroll-contain">
       {/* Dynamic responsive card size for all devices */}
-      <div className="relative w-[95%] sm:w-full max-w-md my-auto bg-surface border border-[var(--border)] rounded-2xl shadow-2xl p-5 sm:p-7 text-[var(--text)] max-h-[90vh] overflow-y-auto">
+      <div className="relative w-[95%] sm:w-full max-w-md my-auto bg-surface border border-[var(--border)] rounded-2xl shadow-2xl p-5 sm:p-7 text-[var(--text)] max-h-[90vh] overflow-y-auto overscroll-contain">
         {/* Header */}
         <div className="flex items-center justify-between pb-3.5 border-b border-[var(--border)]">
           <div className="flex items-center gap-2.5">
