@@ -81,9 +81,10 @@ interface Order {
 
 const ACTIVE_STATUSES = ['PENDING_PAYMENT', 'PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY'];
 
-// Chapa can take a few seconds to settle after the customer leaves the checkout page.
-const VERIFY_INTERVAL_MS = 5000;
-const MAX_VERIFY_ATTEMPTS = 24;
+// Keep gateway settlement checks fast when a submitted payment is processing,
+// while unstarted/abandoned Chapa checkouts exit on attempt #1 (0s wait).
+const VERIFY_INTERVAL_MS = 2000;
+const MAX_VERIFY_ATTEMPTS = 4;
 // EXPIRED belongs here rather than with the active orders: the order is closed, but
 // unlike a cancellation nobody chose it, so it must not sit in the live list waiting
 // for a kitchen that is never going to receive it.
@@ -100,25 +101,30 @@ const isOrderPaid = (order: Order): boolean => {
   return order.latest_payment?.status === 'SUCCESS';
 };
 
-/**
- * True while a payment is genuinely in flight: the customer has started paying
- * and the gateway has not answered yet.
- *
- * The window is generous on purpose. A payment that was never completed - the
- * customer closed the Chapa tab - must be shown as unpaid rather than
- * "settling" forever, but a payment being confirmed a minute later is normal.
- */
-const isPaymentSettling = (order: Order): boolean => {
-  if (order.payment_state) return order.payment_state === 'settling';
-  if (!order.latest_payment || order.latest_payment.status !== 'PENDING') return false;
-  const created = new Date(order.latest_payment.created_at).getTime();
-  return Date.now() - created < 2 * 60 * 1000;
-};
-
 /** An attempt that was rejected or abandoned: unpaid, and worth retrying. */
 const isPaymentFailed = (order: Order): boolean =>
   order.payment_state === 'failed' ||
   ['FAILED', 'ABANDONED'].includes(order.latest_payment?.status ?? '');
+
+const isOrderConfirmingChapa = (
+  order: Order,
+  isConfirmingPayment: boolean,
+  highlightCode: string | null,
+  retryTxRef?: string
+): boolean => {
+  if (!isConfirmingPayment || isOrderPaid(order)) return false;
+  const latest = order.latest_payment;
+  const isChapa = Boolean(latest?.checkout_url || latest?.payment_method === 'card');
+  if (!isChapa) return false;
+  if (highlightCode && highlightCode === order.order_number) return true;
+  if (retryTxRef && retryTxRef === latest?.tx_ref) return true;
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    const urlTxRef = params.get('tx_ref') || params.get('trx_ref');
+    if (urlTxRef && urlTxRef === latest?.tx_ref) return true;
+  }
+  return false;
+};
 
 const STATUS_LABELS: Record<string, string> = {
   PENDING_PAYMENT: 'Awaiting Payment',
@@ -167,6 +173,9 @@ interface Reservation {
 interface Banner {
   type: 'success' | 'error' | 'info';
   message: string;
+  retryOrderId?: number;
+  retryOrderNumber?: string;
+  retryTxRef?: string;
 }
 
 export default function AccountPage() {
@@ -259,6 +268,7 @@ export default function AccountPage() {
   const [banner, setBanner] = useState<Banner | null>(null);
   const [payOrder, setPayOrder] = useState<Order | null>(null);
   const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
+  const [isResumingChapa, setIsResumingChapa] = useState(false);
   const [reorderingId, setReorderingId] = useState<number | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<number | null>(null);
   const ordersRef = useRef<Order[]>([]);
@@ -338,36 +348,114 @@ export default function AccountPage() {
     }
   };
 
-  // After returning from the Chapa gateway the payment is often not settled yet, and
-  // the webhook cannot reach localhost - so keep re-checking until the gateway answers.
-  const verifyPaymentOnce = useCallback(async (txRef: string): Promise<string | null> => {
-    const res = await apiFetch(`/api/v1/payments/verify/${txRef}/`, {
+  const handleResumeChapaPayment = useCallback(async (orderId: number, fallbackOrder?: Order) => {
+    if (isResumingChapa) return;
+    setIsResumingChapa(true);
+    try {
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const res = await apiFetch('/api/v1/payments/initialize/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: orderId,
+          payment_method: 'card',
+          frontend_url: origin || undefined,
+          return_url: origin ? `${origin}/account` : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.checkout_url && String(data.checkout_url).startsWith('http')) {
+        window.location.href = data.checkout_url;
+        return;
+      }
+      if (res.status === 404 && !user) {
+        setIsAuthModalOpen(true);
+        return;
+      }
+      if (fallbackOrder) {
+        setPayOrder(fallbackOrder);
+      } else {
+        setBanner({
+          type: 'error',
+          message: data.error || data.detail || t('Could not open Chapa checkout. Please try again.'),
+          retryOrderId: orderId,
+        });
+      }
+    } catch {
+      if (fallbackOrder) {
+        setPayOrder(fallbackOrder);
+      } else {
+        setBanner({
+          type: 'error',
+          message: t('Network error while connecting to Chapa. Please try again.'),
+          retryOrderId: orderId,
+        });
+      }
+    } finally {
+      setIsResumingChapa(false);
+    }
+  }, [isResumingChapa, user, t]);
+
+  // Ask the backend to verify a Chapa attempt (passing returned=1 when customer is
+  // back on site so unsubmitted checkouts are flagged immediately instead of polling).
+  const verifyPaymentOnce = useCallback(async (
+    txRef: string,
+    explicitCheckoutStatus = ''
+  ): Promise<{ payment: any; outcome: string; paymentStarted: boolean } | null> => {
+    const query = new URLSearchParams({ returned: '1' });
+    if (explicitCheckoutStatus) query.set('checkout_status', explicitCheckoutStatus);
+    const res = await apiFetch(`/api/v1/payments/verify/${txRef}/?${query.toString()}`, {
+      cache: 'no-store',
       headers: { 'Cache-Control': 'no-cache' },
     });
     if (!res.ok) return null;
     const data = await res.json();
-    const payment = data.payment;
     fetchOrders(true);
-    return payment?.status || null;
+    return {
+      payment: data.payment,
+      outcome: data.outcome || String(data.payment?.status || '').toLowerCase(),
+      paymentStarted: data.payment_started !== false,
+    };
   }, [fetchOrders]);
 
-  const announcePaymentResult = useCallback((payment: any) => {
-    const ref = payment?.order_number ? ` ${payment.order_number}` : '';
+  const announcePaymentResult = useCallback((payment: any, outcome?: string) => {
+    const orderNum = payment?.order_number || '';
+    const ref = orderNum ? ` #${orderNum}` : '';
+    const orderId = typeof payment?.order === 'number' ? payment.order : undefined;
     if (payment?.status === 'SUCCESS') {
-      setBanner({ type: 'success', message: `${t('Payment confirmed!')} ${t('Order')}${ref} ${t('is paid and our kitchen has been notified.')}` });
+      setBanner({
+        type: 'success',
+        message: `${t('Payment confirmed!')} ${t('Order')}${ref} ${t('is paid and our kitchen has been notified.')}`,
+      });
+    } else if (outcome === 'not_started' || payment?.gateway_status === 'not_started') {
+      setBanner({
+        type: 'error',
+        message: `${t('Payment was not completed at Chapa for')} ${t('Order')}${ref} — ${t('no payment details were submitted. Click Pay Now to go back to Chapa and pay.')}`,
+        retryOrderId: orderId,
+        retryOrderNumber: orderNum,
+        retryTxRef: payment?.tx_ref,
+      });
     } else if (payment?.status === 'FAILED') {
-      setBanner({ type: 'error', message: `${t('Payment failed')}${ref} (${payment.failure_reason || t('unknown reason')}). ${t('Your order is saved — tap "Pay Now" to try again.')}` });
+      setBanner({
+        type: 'error',
+        message: `${t('Payment failed')}${ref} (${payment.failure_reason || t('unknown reason')}). ${t('Your order is saved — tap "Pay Now" to try again.')}`,
+        retryOrderId: orderId,
+        retryOrderNumber: orderNum,
+        retryTxRef: payment?.tx_ref,
+      });
     } else if (payment?.status === 'ABANDONED') {
-      setBanner({ type: 'error', message: `${t('Payment was cancelled')}${ref}. ${t('Your order is saved — tap "Pay Now" to try again.')}` });
+      setBanner({
+        type: 'error',
+        message: `${t('Payment was cancelled')}${ref}. ${t('Your order is saved — tap "Pay Now" to open Chapa and try again.')}`,
+        retryOrderId: orderId,
+        retryOrderNumber: orderNum,
+        retryTxRef: payment?.tx_ref,
+      });
     }
   }, [t]);
 
   /**
-   * Ask the gateway about every unsettled payment on this account.
-   *
-   * Re-checking all of them, not just the first, matters: a customer who paid
-   * for one order and abandoned an attempt on another would otherwise keep seeing
-   * the abandoned one as the only thing being confirmed.
+   * Ask the gateway about every unsettled Chapa payment on this account.
    */
   const reconcileUnsettled = useCallback(async (): Promise<number> => {
     const unsettled = ordersRef.current
@@ -375,7 +463,7 @@ export default function AccountPage() {
       .filter(o => {
         const method = o.latest_payment?.payment_method;
         if (method === 'cash') return false;
-        if (['telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa'].includes(method || '')) return false;
+        if (['telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa', 'other'].includes(method || '')) return false;
         return Boolean(o.latest_payment?.checkout_url) || method === 'card';
       })
       .filter(o => o.latest_payment && !settledPaymentsRef.current.has(o.latest_payment.tx_ref));
@@ -384,31 +472,35 @@ export default function AccountPage() {
     let changed = 0;
     for (const order of unsettled) {
       const txRef = order.latest_payment!.tx_ref;
-      const status = await verifyPaymentOnce(txRef);
-      // A null status means the call itself failed and 'PENDING' means the gateway
-      // has not settled yet. Neither is an answer, so this transaction stays
-      // eligible for the next tick.
+      const verified = await verifyPaymentOnce(txRef);
+      const status = verified?.payment?.status;
       if (!status || status === 'PENDING') continue;
       settledPaymentsRef.current.add(txRef);
       changed += 1;
-      announcePaymentResult({ ...order.latest_payment, status, order_number: order.order_number });
+      announcePaymentResult(
+        { ...order.latest_payment, ...verified.payment, order: order.id, order_number: order.order_number },
+        verified?.outcome
+      );
     }
     return changed;
   }, [verifyPaymentOnce, announcePaymentResult]);
 
-  const verifyPendingPayment = useCallback(async () => {
+  const verifyPendingPayment = useCallback(async (force = false) => {
     const params = new URLSearchParams(window.location.search);
-    // Chapa returns the reference as tx_ref or trx_ref depending on the flow
     const txRef = params.get('tx_ref') || params.get('trx_ref');
+    const explicitCheckoutStatus = params.get('status') || '';
 
-    // No reference in the URL: the customer may still have an unsettled payment
-    // from an earlier visit, so reconcile those too rather than doing nothing.
     if (!txRef) {
       await reconcileUnsettled();
       return;
     }
-    if (verifiedPaymentRef.current === txRef) return;
+    if (!force && verifiedPaymentRef.current === txRef) return;
     verifiedPaymentRef.current = txRef;
+
+    if (paymentTimerRef.current) {
+      clearTimeout(paymentTimerRef.current);
+      paymentTimerRef.current = null;
+    }
 
     setIsConfirmingPayment(true);
     let attempts = 0;
@@ -416,21 +508,18 @@ export default function AccountPage() {
     const poll = async () => {
       attempts += 1;
       try {
-        const res = await apiFetch(`/api/v1/payments/verify/${txRef}/`, {
-          headers: { 'Cache-Control': 'no-cache' },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const payment = data.payment;
+        const verified = await verifyPaymentOnce(txRef, explicitCheckoutStatus);
+        if (verified?.payment) {
+          const payment = verified.payment;
           setGuestPayment(payment);
-          fetchOrders(true);
 
-          if (payment?.status && payment.status !== 'PENDING') {
+          if (payment.status !== 'PENDING') {
             settledPaymentsRef.current.add(txRef);
-            announcePaymentResult(payment);
+            announcePaymentResult(payment, verified.outcome);
             setIsConfirmingPayment(false);
             return;
           }
+
           setBanner({ type: 'info', message: t('Confirming your payment with the gateway…') });
         }
       } catch (e) {
@@ -439,16 +528,20 @@ export default function AccountPage() {
 
       if (attempts >= MAX_VERIFY_ATTEMPTS) {
         setIsConfirmingPayment(false);
-        setBanner({ type: 'info', message: t('Payment is taking longer than usual. It will update here automatically — or refresh the page in a moment.') });
+        setBanner((prev) => ({
+          type: 'error',
+          message: t('Chapa payment has not finished confirming yet. You can return to Chapa and pay again or try another method.'),
+          retryOrderId: prev?.retryOrderId,
+          retryOrderNumber: prev?.retryOrderNumber,
+          retryTxRef: txRef,
+        }));
         return;
       }
       paymentTimerRef.current = window.setTimeout(poll, VERIFY_INTERVAL_MS);
     };
 
     poll();
-    // `t` is included so a gateway response arriving after a language switch reports
-    // in the language now on screen, not the one in force when the poll started.
-  }, [fetchOrders, announcePaymentResult, reconcileUnsettled, t]);
+  }, [verifyPaymentOnce, announcePaymentResult, reconcileUnsettled, t]);
 
   // Support direct navigation to a tab and highlight specific order/reservation
   const syncAccountFromUrl = useCallback(() => {
@@ -486,7 +579,8 @@ export default function AccountPage() {
     };
   }, [syncAccountFromUrl]);
 
-  // Immediately verify payment if tx_ref is in URL (handles both guests and logged-in users returning from Chapa)
+  // Immediately verify payment if tx_ref is in URL (handles both guests and logged-in users returning from Chapa),
+  // and re-check immediately if returning via browser Back (pageshow / bfcache).
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -494,6 +588,14 @@ export default function AccountPage() {
     if (txRef) {
       verifyPendingPayment();
     }
+
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void verifyPendingPayment(true);
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
   }, [verifyPendingPayment]);
 
   // Safety net: any order whose payment is still settling gets re-checked too, so a
@@ -504,8 +606,14 @@ export default function AccountPage() {
   useEffect(() => {
     if (!userKey) return;
     reconcileUnsettled();
-    // Only poll in background if an order is actively settling or pending payment
-    const hasSettling = orders.some((o) => o.payment_state === 'settling' || o.status === 'PENDING_PAYMENT');
+    // Only poll in background if a Chapa attempt is genuinely still in flight
+    const hasSettling = orders.some(
+      (o) =>
+        o.status === 'PENDING_PAYMENT' &&
+        o.latest_payment?.status === 'PENDING' &&
+        (Boolean(o.latest_payment?.checkout_url) || o.latest_payment?.payment_method === 'card') &&
+        !settledPaymentsRef.current.has(o.latest_payment.tx_ref)
+    );
     if (!hasSettling) return;
 
     const interval = setInterval(reconcileUnsettled, 30000);
@@ -772,11 +880,21 @@ export default function AccountPage() {
     );
   }
 
-  // Guest customer returning from Chapa online payment: show confirmation and offer account creation
+  // Guest customer returning from Chapa online payment: show immediate outcome and Pay Again link
   if (!user && isGuestPaymentReturn) {
     const isPaid = guestPayment?.status === 'SUCCESS';
-    const isFailed = guestPayment?.status === 'FAILED' || guestPayment?.status === 'ABANDONED';
-    const orderNum = guestPayment?.order_number || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('order') || '' : '');
+    const isIncomplete = !isPaid && (
+      guestPayment?.status === 'FAILED' ||
+      guestPayment?.status === 'ABANDONED' ||
+      guestPayment?.gateway_status === 'not_started' ||
+      (!isConfirmingPayment && Boolean(guestPayment))
+    );
+    const notStarted =
+      guestPayment?.gateway_status === 'not_started' || guestPayment?.status === 'ABANDONED';
+    const orderNum =
+      guestPayment?.order_number ||
+      (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('order') || '' : '');
+    const orderIdForRetry = typeof guestPayment?.order === 'number' ? guestPayment.order : null;
 
     return (
       <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex flex-col items-center justify-center p-4 sm:p-6 font-body">
@@ -784,26 +902,50 @@ export default function AccountPage() {
           <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto border ${
             isPaid
               ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-              : isFailed
-              ? 'bg-red-500/20 text-red-400 border-red-500/40'
+              : isIncomplete
+              ? 'bg-amber-500/20 text-amber-500 border-amber-500/40'
               : 'bg-amber-500/20 text-amber-400 border-amber-500/40 animate-pulse'
           }`}>
             <span className="material-symbols-outlined text-3xl">
-              {isPaid ? 'check_circle' : isFailed ? 'error' : 'hourglass_top'}
+              {isPaid ? 'check_circle' : isIncomplete ? 'error_outline' : 'hourglass_top'}
             </span>
           </div>
 
           <h3 className="font-display text-2xl font-bold">
-            {isPaid ? t('Payment Confirmed!') : isFailed ? t('Payment Failed') : t('Confirming Payment...')}
+            {isPaid
+              ? t('Payment Confirmed!')
+              : isIncomplete
+              ? (notStarted ? t('Payment Not Completed') : t('Payment Failed'))
+              : t('Confirming Payment...')}
           </h3>
 
           <p className="text-sm text-[var(--muted)] leading-relaxed">
             {isPaid
               ? `${t('Thank you! Your payment for Order')} #${orderNum} ${t('was successful and the kitchen is preparing it.')}`
-              : isFailed
-              ? `${t('Payment for Order')} #${orderNum} ${t('could not be completed.')} ${guestPayment?.failure_reason || ''}`
+              : isIncomplete
+              ? (notStarted
+                  ? `${t('You returned before submitting payment for Order')} #${orderNum}. ${t('Your order is saved — click below to open Chapa and pay now.')}`
+                  : `${t('Payment for Order')} #${orderNum} ${t('could not be completed.')} ${guestPayment?.failure_reason || ''}`)
               : t('Confirming your payment with the gateway…')}
           </p>
+
+          {isIncomplete && orderIdForRetry && (
+            <button
+              type="button"
+              disabled={isResumingChapa}
+              onClick={() => handleResumeChapaPayment(orderIdForRetry)}
+              className="w-full py-3 px-6 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-xs uppercase tracking-wider shadow-md hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              {isResumingChapa ? (
+                <span className="inline-block w-4 h-4 border-2 border-[var(--accent-contrast)] border-t-transparent rounded-full animate-spin" />
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-base">open_in_new</span>
+                  <span>{t('Go Back to Chapa & Pay')}</span>
+                </>
+              )}
+            </button>
+          )}
 
           {isPaid && (
             <div className="p-3.5 rounded-xl bg-surface border border-[var(--accent)]/30 text-left space-y-2 mt-2">
@@ -948,17 +1090,52 @@ export default function AccountPage() {
       </header>
 
       {/* BANNER */}
-      {banner && (
-        <div className={`mx-4 mt-6 p-4 rounded-[14px] flex items-start gap-3 border ${
-          banner.type === 'success' ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]' :
-          banner.type === 'error' ? 'dark:bg-red-950 dark:border-red-900 dark:text-red-200 bg-red-100 border-red-300 text-red-800' :
-          'bg-surface-2 border-[var(--border)] text-[var(--text)]'
-        }`}>
-          <i className={`ph ${banner.type === 'success' ? 'ph-check-circle' : banner.type === 'error' ? 'ph-warning-circle' : 'ph-info'} text-xl mt-0.5`}></i>
-          <span className="text-[15px]">{banner.message}</span>
-          <button onClick={() => setBanner(null)} className="ml-auto hover:opacity-70"><i className="ph ph-x"></i></button>
-        </div>
-      )}
+      {banner && (() => {
+        const retryTargetOrder = banner.retryOrderId
+          ? orders.find((o) => o.id === banner.retryOrderId)
+          : banner.retryOrderNumber
+            ? orders.find((o) => o.order_number === banner.retryOrderNumber)
+            : undefined;
+        const canRetryOrder = Boolean(
+          (banner.retryOrderId || retryTargetOrder?.id) &&
+          (!retryTargetOrder || retryTargetOrder.status === 'PENDING_PAYMENT') &&
+          !isOrderPaid(retryTargetOrder || ({ status: 'PENDING_PAYMENT' } as Order))
+        );
+
+        return (
+          <div className={`mx-4 mt-6 p-4 rounded-[14px] flex flex-wrap items-center gap-3 border ${
+            banner.type === 'success' ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]' :
+            banner.type === 'error' ? 'dark:bg-red-950 dark:border-red-900 dark:text-red-200 bg-red-100 border-red-300 text-red-800' :
+            'bg-surface-2 border-[var(--border)] text-[var(--text)]'
+          }`}>
+            <i className={`ph ${banner.type === 'success' ? 'ph-check-circle' : banner.type === 'error' ? 'ph-warning-circle' : 'ph-info'} text-xl shrink-0`}></i>
+            <span className="text-[14px] sm:text-[15px] flex-1 min-w-[200px]">{banner.message}</span>
+            {canRetryOrder && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isResumingChapa}
+                  onClick={() => handleResumeChapaPayment(retryTargetOrder?.id || banner.retryOrderId!, retryTargetOrder)}
+                  className="h-9 px-4 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-xs uppercase tracking-wider hover:brightness-110 active:scale-[0.98] transition-all flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  <i className="ph ph-arrow-square-out text-sm"></i>
+                  <span>{isResumingChapa ? t('Opening Chapa…') : t('Pay on Chapa Now')}</span>
+                </button>
+                {retryTargetOrder && (
+                  <button
+                    type="button"
+                    onClick={() => setPayOrder(retryTargetOrder)}
+                    className="h-9 px-3.5 rounded-full border border-current/30 text-xs font-semibold hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    {t('Other Method')}
+                  </button>
+                )}
+              </div>
+            )}
+            <button onClick={() => setBanner(null)} className="ml-auto hover:opacity-70 cursor-pointer"><i className="ph ph-x"></i></button>
+          </div>
+        );
+      })()}
 
       {liveError && (
         <div className="mx-4 mt-6 p-4 rounded-[14px] flex flex-wrap items-center gap-3 border bg-amber-500/10 border-amber-500/40 text-amber-700 dark:text-amber-300">
@@ -1060,7 +1237,7 @@ export default function AccountPage() {
                               never made. Telling someone "NOT PAID YET" while the
                               gateway is still answering them is what made a real
                               paid order look unpaid. */}
-                          {isPaymentSettling(order) ? (
+                          {isOrderConfirmingChapa(order, isConfirmingPayment, highlightCode, banner?.retryTxRef) ? (
                             <div className="mt-3 rounded-xl border border-blue-500/40 bg-blue-50 text-blue-900 dark:bg-blue-950/40 dark:text-blue-200 p-2.5 sm:p-3 text-[11px] sm:text-[11.5px] space-y-1">
                               <p className="flex items-start gap-1.5 text-blue-800 dark:text-blue-200 font-semibold">
                                 <i className="ph ph-spinner-gap animate-spin text-[15px] mt-0.5"></i>
@@ -1099,7 +1276,7 @@ export default function AccountPage() {
                                     </strong>
                                   </p>
                                 </div>
-                              ) : (order.latest_payment?.transaction_reference || ['telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa'].includes(order.latest_payment?.payment_method || '')) ? (() => {
+                              ) : (order.latest_payment?.status === 'PENDING' && !order.latest_payment?.checkout_url && (order.latest_payment?.transaction_reference || ['telebirr', 'cbebirr', 'awashbirr', 'ebirr', 'mpesa', 'other'].includes(order.latest_payment?.payment_method || ''))) ? (() => {
                                 const isBankVerified = order.latest_payment?.gateway_status === 'verified' || order.latest_payment?.bank_verification?.verified;
                                 const bVer = order.latest_payment?.bank_verification;
                                 return isBankVerified ? (
@@ -1211,58 +1388,78 @@ export default function AccountPage() {
                             <div className="flex items-center gap-2 w-full sm:w-auto">
                               {(() => {
                                 const orderPaid = isOrderPaid(order);
-                                const orderSettling = !orderPaid && (
-                                  isPaymentSettling(order) ||
-                                  order.payment_state === 'settling' ||
-                                  order.latest_payment?.status === 'PENDING' ||
-                                  (isConfirmingPayment && highlightCode === order.order_number)
-                                );
-                                const orderFailed = !orderPaid && !orderSettling && isPaymentFailed(order);
-                                const orderUnpaid = !orderPaid && !orderSettling && !orderFailed && order.status === 'PENDING_PAYMENT';
+                                if (orderPaid || order.status !== 'PENDING_PAYMENT') {
+                                  return null;
+                                }
 
-                                if (orderSettling) {
+                                const latest = order.latest_payment;
+                                const isChapaAttempt = Boolean(
+                                  latest?.checkout_url || latest?.payment_method === 'card'
+                                );
+                                const isCashPending =
+                                  latest?.payment_method === 'cash' && latest?.status === 'PENDING';
+                                const isManualTransferPending =
+                                  Boolean(latest) &&
+                                  latest?.status === 'PENDING' &&
+                                  !isChapaAttempt &&
+                                  !isCashPending;
+                                const isConfirmingThisChapa = isOrderConfirmingChapa(
+                                  order,
+                                  isConfirmingPayment,
+                                  highlightCode,
+                                  banner?.retryTxRef
+                                );
+
+                                if (isCashPending) {
                                   return (
                                     <div
                                       className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[12px] sm:text-[13px] font-semibold flex items-center justify-center gap-1.5 select-none shadow-sm"
-                                      title={t('Payment is currently being verified. You do not need to pay again.')}
+                                      title={t('Staff will confirm cash payment upon delivery, pickup, or table service.')}
                                     >
-                                      <i className="ph ph-spinner-gap animate-spin text-[15px]"></i>
-                                      <span>
-                                        {order.latest_payment?.payment_method === 'cash'
-                                          ? t('Cash Pending Confirmation')
-                                          : t('Checking Payment Completeness…')}
-                                      </span>
+                                      <i className="ph ph-money text-[15px]"></i>
+                                      <span>{t('Cash Pending Confirmation')}</span>
                                     </div>
                                   );
                                 }
 
-                                if (orderFailed) {
+                                if (isManualTransferPending) {
                                   return (
-                                    <button
-                                      type="button"
-                                      onClick={() => setPayOrder(order)}
-                                      className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-[12px] sm:text-[13px] font-bold hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                                    <div
+                                      className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[12px] sm:text-[13px] font-semibold flex items-center justify-center gap-1.5 select-none shadow-sm"
+                                      title={t('Your transfer receipt was submitted and is being verified.')}
                                     >
-                                      <i className="ph ph-arrows-counter-clockwise text-[15px]"></i>
-                                      <span>{t('Retry Payment')} {Number(order.total_amount_etb).toFixed(2)} {birr}</span>
-                                    </button>
+                                      <i className="ph ph-spinner-gap animate-spin text-[15px]"></i>
+                                      <span>{t('Checking Payment Completeness…')}</span>
+                                    </div>
                                   );
                                 }
 
-                                if (orderUnpaid) {
+                                if (isConfirmingThisChapa) {
                                   return (
-                                    <button
-                                      type="button"
-                                      onClick={() => setPayOrder(order)}
-                                      className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-[12px] sm:text-[13px] font-bold hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                                    <div
+                                      className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[12px] sm:text-[13px] font-semibold flex items-center justify-center gap-1.5 select-none shadow-sm"
                                     >
-                                      <i className="ph ph-credit-card text-[15px]"></i>
-                                      <span>{t('Pay')} {Number(order.total_amount_etb).toFixed(2)} {birr}</span>
-                                    </button>
+                                      <i className="ph ph-spinner-gap animate-spin text-[15px]"></i>
+                                      <span>{t('Checking Chapa status…')}</span>
+                                    </div>
                                   );
                                 }
 
-                                return null;
+                                const orderFailed = isPaymentFailed(order);
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPayOrder(order)}
+                                    className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-[12px] sm:text-[13px] font-bold hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                                  >
+                                    <i className={`ph ${orderFailed ? 'ph-arrows-counter-clockwise' : 'ph-credit-card'} text-[15px]`}></i>
+                                    <span>
+                                      {orderFailed
+                                        ? `${t('Retry Payment')} ${Number(order.total_amount_etb).toFixed(2)} ${birr}`
+                                        : `${t('Pay')} ${Number(order.total_amount_etb).toFixed(2)} ${birr}`}
+                                    </span>
+                                  </button>
+                                );
                               })()}
                               {isOrderPaid(order) ? (
                                 <button

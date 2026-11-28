@@ -646,26 +646,34 @@ class VerifyPaymentView(APIView):
                 'payment': PaymentSerializer(payment).data,
                 'order_status': payment.order.status,
                 'verified': True,
-                'outcome': payment.status.lower(),
+                'payment_started': payment.gateway_status != 'not_started',
+                'outcome': 'not_started' if payment.gateway_status == 'not_started' else payment.status.lower(),
                 'test_mode': gateway.is_test_mode(),
             }, status=status.HTTP_200_OK)
 
-        outcome = reconcile_payment(payment)
+        returned_from_checkout = str(request.query_params.get('returned', '')).lower() in ('1', 'true', 'yes')
+        checkout_status = (request.query_params.get('checkout_status') or '').strip().lower()
+        outcome = reconcile_payment(
+            payment,
+            returned_from_checkout=returned_from_checkout,
+            checkout_status=checkout_status,
+        )
         return Response({
             'payment': PaymentSerializer(payment).data,
             'order_status': payment.order.status,
             'verified': outcome != 'unknown',
+            'payment_started': outcome not in ('not_started', 'not_found') and payment.gateway_status != 'not_started',
             'outcome': outcome,
             'test_mode': gateway.is_test_mode(),
         }, status=status.HTTP_200_OK)
 
 
-def reconcile_payment(payment):
+def reconcile_payment(payment, returned_from_checkout=False, checkout_status=''):
     """
     Ask the gateway about a payment and apply the answer.
 
-    Returns one of: 'success', 'failed', 'cancelled', 'pending', 'mismatch',
-    'unknown'.
+    Returns one of: 'success', 'failed', 'cancelled', 'not_started', 'pending',
+    'mismatch', 'unknown'.
     """
     if payment.payment_method == 'cash':
         return 'pending' if payment.status == 'PENDING' else payment.status.lower()
@@ -732,15 +740,42 @@ def reconcile_payment(payment):
         return 'failed'
 
     if gateway_status in ('cancelled', 'abandoned'):
-        payment.mark_as_cancelled(
-            reason=str(data.get('message') or 'Payment cancelled at checkout')[:255],
+        payment.mark_as_incomplete(
+            reason=str(data.get('message') or 'Payment cancelled at checkout. Click Pay to try again.')[:255],
             raw_data=json.dumps(data, default=str),
             gateway_status=gateway_status,
         )
         return 'cancelled'
 
-    # Still settling. Record that we asked, so this is distinguishable from a
-    # payment nobody ever verified.
+    # Check whether the customer actually entered payment details and clicked Pay
+    # on Chapa checkout. Unsubmitted checkouts return 'initialized', or 'pending'/''
+    # without any selected payment channel (`method`) or gateway fee (`charge`).
+    gateway_reference = str(data.get('reference') or data.get('chapa_reference') or '').strip()
+    gateway_method = str(data.get('method') or data.get('payment_method') or '').strip()
+    gateway_charge = data.get('charge')
+    payment_was_submitted = bool(
+        gateway_method or (gateway_charge not in (None, '', 0, '0', '0.0', '0.00'))
+    )
+
+    checkout_aborted = (
+        returned_from_checkout
+        and checkout_status in ('cancelled', 'canceled', 'failed', 'abandoned')
+    )
+    session_not_started = (
+        gateway_status == 'initialized'
+        or (gateway_status in ('pending', '') and not gateway_reference and not payment_was_submitted)
+        or (returned_from_checkout and gateway_status in ('pending', '') and not payment_was_submitted)
+    )
+
+    if checkout_aborted or session_not_started:
+        payment.mark_as_incomplete(
+            reason='Payment was not started on the Chapa checkout page. Click Pay to continue payment.',
+            raw_data=json.dumps(data, default=str),
+            gateway_status='not_started',
+        )
+        return 'not_started'
+
+    # Still settling after the customer submitted payment. Record that we asked.
     payment.record_checked(gateway_status, json.dumps(data, default=str))
     return 'pending'
 
@@ -791,8 +826,9 @@ class ChapaWebhookView(APIView):
             return Response({'status': 'ignored', 'reason': 'Transaction reference not found'},
                             status=status.HTTP_404_NOT_FOUND)
 
-        # Idempotency check: if payment already completed, return 200 without duplicate action
-        if payment.status in ['SUCCESS', 'FAILED', 'ABANDONED'] and event.lower() in (
+        # Idempotency check: only ignore duplicate success callbacks once paid, so a
+        # genuine delayed webhook still settles an attempt earlier marked incomplete.
+        if payment.status == 'SUCCESS' and event.lower() in (
                 'payment.success', 'success'):
             return Response({'status': 'already_processed', 'payment_status': payment.status},
                             status=status.HTTP_200_OK)

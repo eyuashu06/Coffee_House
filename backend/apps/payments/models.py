@@ -189,6 +189,21 @@ class Payment(models.Model):
         self.verified_at = timezone.now()
         self.save()
 
+    def mark_as_incomplete(self, reason='Payment was not completed at checkout.', raw_data='', gateway_status='not_started'):
+        """
+        Mark this payment attempt as abandoned/incomplete WITHOUT cancelling
+        the order itself, so the customer stays in PENDING_PAYMENT and can
+        immediately retry or return to the payment page.
+        """
+        self.status = 'ABANDONED'
+        self.failure_reason = str(reason or 'Payment was not completed at checkout.')[:255]
+        if raw_data:
+            self.raw_response = str(raw_data)
+        if gateway_status:
+            self.gateway_status = gateway_status
+        self.verified_at = timezone.now()
+        self.save()
+
     def mark_as_cancelled(self, reason='User Cancelled', raw_data='', gateway_status=''):
         self.status = 'ABANDONED'
         self.failure_reason = reason

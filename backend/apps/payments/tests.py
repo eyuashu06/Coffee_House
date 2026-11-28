@@ -341,6 +341,65 @@ class VerifyPaymentReconciliationTests(TestCase):
         self.assertEqual(OrderStatusHistory.objects.filter(
             order=self.order, status='PLACED').count(), 1)
 
+    def test_an_unstarted_chapa_checkout_is_marked_incomplete_immediately(self):
+        """Customer never submitted payment details at checkout: stop polling at once."""
+        with self.gateway_says({
+            'reference': None, 'tx_ref': 'TX-RECON-1', 'status': 'initialized',
+            'method': None, 'charge': None, 'currency': 'ETB', 'amount': '420.00',
+        }):
+            res = self.verify()
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['outcome'], 'not_started')
+        self.assertFalse(res.data['payment_started'])
+        self.assertEqual(res.data['payment']['status'], 'ABANDONED')
+        self.order.refresh_from_db()
+        # Order stays PENDING_PAYMENT so customer can immediately redirect back to pay
+        self.assertEqual(self.order.status, 'PENDING_PAYMENT')
+
+    def test_returning_from_chapa_without_method_submission_marks_incomplete_immediately(self):
+        """Returning from Chapa with no chosen method or charge immediately allows retry."""
+        self.client.force_authenticate(self.user)
+        with self.gateway_says({
+            'reference': 'session-only-ref', 'tx_ref': 'TX-RECON-1', 'status': 'pending',
+            'method': None, 'charge': None, 'currency': 'ETB', 'amount': '420.00',
+        }):
+            res = self.client.get('/api/v1/payments/verify/TX-RECON-1/?returned=1')
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['outcome'], 'not_started')
+        self.assertFalse(res.data['payment_started'])
+        self.assertEqual(res.data['payment']['status'], 'ABANDONED')
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, 'PENDING_PAYMENT')
+
+    def test_hosted_checkout_cancellation_keeps_order_payable(self):
+        with self.gateway_says({
+            'reference': 'r1', 'tx_ref': 'TX-RECON-1', 'status': 'cancelled',
+            'currency': 'ETB', 'amount': '420.00',
+        }):
+            res = self.verify()
+
+        self.assertEqual(res.data['outcome'], 'cancelled')
+        self.assertEqual(res.data['payment']['status'], 'ABANDONED')
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, 'PENDING_PAYMENT')
+
+    def test_late_signed_webhook_settles_previously_incomplete_payment(self):
+        self.payment.mark_as_incomplete(
+            reason='Returned before submission', gateway_status='not_started')
+        body = {
+            'event': 'payment.success',
+            'tx_ref': 'TX-RECON-1',
+            'chapa_reference': 'CHAPA-LATE-OK',
+        }
+        res = post_signed_webhook(self.client, body, secret='hook-secret')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.payment.refresh_from_db()
+        self.order.refresh_from_db()
+        self.assertEqual(self.payment.status, 'SUCCESS')
+        self.assertEqual(self.order.status, 'PLACED')
+
 
 class PaymentEndpointOwnershipTests(TestCase):
     """Initialize and verify must only work for the order's own customer."""

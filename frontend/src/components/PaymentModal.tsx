@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useCafe } from '../context/CafeContext';
 import { useAuth } from '../context/AuthContext';
@@ -110,15 +110,30 @@ export default function PaymentModal({
   const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
+  const lastRedirectTxRef = useRef<string | null>(null);
   const [existingPaymentState, setExistingPaymentState] = useState<'paid' | 'settling' | null>(null);
   const [existingPaymentDetails, setExistingPaymentDetails] = useState<any>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const birr = language === 'am' ? 'ብር' : 'ETB';
+
+  const verifyChapaAttempt = useCallback(async (txRef: string) => {
+    try {
+      const res = await apiFetch(`/api/v1/payments/verify/${txRef}/?returned=1`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
       setError(null);
+      setInfoNotice(null);
       setTransactionRef('');
       setReceiptFile(null);
       setReceiptPreview(null);
@@ -126,41 +141,67 @@ export default function PaymentModal({
       setExistingPaymentState(null);
       setExistingPaymentDetails(null);
       isSubmittingRef.current = false;
+      setIsSubmitting(false);
 
       // Auto-detect phone number on modal open
       const detected = initialPhone || user?.phone || getSavedCustomerPhone();
-      if (detected && (!phone || phone === '+251')) {
-        setPhone(detected);
+      if (detected) {
+        setPhone((prev) => (!prev || prev === '+251' ? detected : prev));
       }
 
-      // Check current order payment state so customer doesn't pay again
+      // Check current order payment state; for Chapa redirects still marked PENDING,
+      // ask the backend right away whether checkout was actually submitted or abandoned.
       if (orderId) {
-        apiFetch(`/api/v1/orders/${orderId}/`)
+        apiFetch(`/api/v1/orders/${orderId}/`, { cache: 'no-store' })
           .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
+          .then(async (data) => {
             if (!data) return;
             const isPaid =
               data.payment_state === 'paid' ||
               data.latest_payment?.status === 'SUCCESS' ||
               (data.status && !['PENDING_PAYMENT', 'EXPIRED', 'CANCELLED', 'REJECTED'].includes(data.status));
-            const isSettling =
-              !isPaid &&
-              (data.payment_state === 'settling' ||
-                data.latest_payment?.status === 'PENDING' ||
-                data.latest_payment?.gateway_status === 'pending_review');
 
             if (isPaid) {
               setExistingPaymentState('paid');
               setExistingPaymentDetails(data.latest_payment);
-            } else if (isSettling) {
-              setExistingPaymentState('settling');
-              setExistingPaymentDetails(data.latest_payment);
+            } else {
+              const latest = data.latest_payment;
+              const isChapaAttempt = Boolean(latest?.checkout_url || latest?.payment_method === 'card');
+
+              if (latest?.status === 'PENDING' && isChapaAttempt && latest?.tx_ref) {
+                const verifyData = await verifyChapaAttempt(latest.tx_ref);
+                const verifiedStatus = verifyData?.payment?.status;
+                if (verifiedStatus === 'SUCCESS') {
+                  setExistingPaymentState('paid');
+                  setExistingPaymentDetails(verifyData.payment);
+                } else if (
+                  verifyData?.outcome === 'not_started' ||
+                  verifyData?.outcome === 'cancelled' ||
+                  verifyData?.outcome === 'failed' ||
+                  verifiedStatus === 'ABANDONED' ||
+                  verifiedStatus === 'FAILED'
+                ) {
+                  setExistingPaymentState(null);
+                  setInfoNotice(
+                    t('Your previous Chapa checkout was not completed. Click below to go back to Chapa or choose another method.')
+                  );
+                } else if (verifiedStatus === 'PENDING' && verifyData?.payment_started) {
+                  setExistingPaymentState('settling');
+                  setExistingPaymentDetails(verifyData.payment);
+                }
+              } else if (
+                latest?.gateway_status === 'pending_review' ||
+                (latest?.status === 'PENDING' && latest?.payment_method !== 'card' && !latest?.checkout_url)
+              ) {
+                setExistingPaymentState('settling');
+                setExistingPaymentDetails(latest);
+              }
             }
 
             // Auto-detect phone from the order if not already set
             const orderPhone = data.contact_phone || data.customer_phone || data.user_phone;
-            if (orderPhone && (!phone || phone === '+251')) {
-              setPhone(orderPhone);
+            if (orderPhone) {
+              setPhone((prev) => (!prev || prev === '+251' ? orderPhone : prev));
               try { localStorage.setItem('last_customer_phone', orderPhone); } catch {}
             }
           })
@@ -179,7 +220,55 @@ export default function PaymentModal({
         .catch(() => {})
         .finally(() => setAccountsLoaded(true));
     }
-  }, [isOpen, orderId]);
+  }, [isOpen, orderId, initialPhone, user?.phone, verifyChapaAttempt, t]);
+
+  // Handle browser Back button (bfcache pageshow) or tab return from Chapa
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+
+    const handleGatewayReturn = async () => {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+
+      const pendingTx = lastRedirectTxRef.current;
+      if (!pendingTx) return;
+      lastRedirectTxRef.current = null;
+
+      const verifyData = await verifyChapaAttempt(pendingTx);
+      const statusVal = verifyData?.payment?.status;
+      if (statusVal === 'SUCCESS') {
+        onPaymentComplete(
+          'SUCCESS',
+          pendingTx,
+          t('Payment confirmed! Thank you for your order.')
+        );
+      } else if (
+        verifyData?.outcome === 'not_started' ||
+        verifyData?.outcome === 'cancelled' ||
+        verifyData?.outcome === 'failed' ||
+        statusVal === 'ABANDONED' ||
+        statusVal === 'FAILED'
+      ) {
+        setInfoNotice(
+          t('You returned from Chapa without completing payment. Click below to go back to Chapa and pay.')
+        );
+      }
+    };
+
+    const onPageShow = () => { void handleGatewayReturn(); };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && lastRedirectTxRef.current) {
+        void handleGatewayReturn();
+      }
+    };
+
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isOpen, verifyChapaAttempt, onPaymentComplete, t]);
 
   const activeAccounts = useMemo(
     () => accounts.filter((a) => a.is_active !== false),
@@ -311,6 +400,7 @@ export default function PaymentModal({
           ? 'እባክዎ የግብይቱን ኮድ/ሊንክ ያስገቡ ወይም የደረሰኝ ፋይል (ምስል/PDF) ይጫኑ።'
           : t('Please enter the transaction reference / receipt link OR upload a receipt file.')
       );
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
       return;
     }
@@ -353,6 +443,9 @@ export default function PaymentModal({
       } else {
         // PENDING status
         if (checkoutUrl && checkoutUrl.startsWith('http')) {
+          lastRedirectTxRef.current = payment.tx_ref;
+          isSubmittingRef.current = false;
+          setIsSubmitting(false);
           if (mode === 'fallback') {
             setError('⚠️ ' + (data.message || t('Payment gateway is temporarily unavailable. Redirecting to your orders...')));
             setTimeout(() => { window.location.href = checkoutUrl; }, 2500);
@@ -438,6 +531,14 @@ export default function PaymentModal({
                 {t('Reference:')} {existingPaymentDetails.transaction_reference}
               </p>
             )}
+          </div>
+        )}
+
+        {/* Incomplete / Returned Checkout Notice */}
+        {infoNotice && !error && (
+          <div className="mt-3.5 p-3 rounded-lg text-xs flex items-start gap-2 border dark:bg-amber-950/70 dark:border-amber-500/40 dark:text-amber-200 bg-amber-50 border-amber-300 text-amber-800">
+            <span className="material-symbols-outlined text-sm mt-0.5 shrink-0">info</span>
+            <span className="break-words leading-relaxed">{infoNotice}</span>
           </div>
         )}
 
