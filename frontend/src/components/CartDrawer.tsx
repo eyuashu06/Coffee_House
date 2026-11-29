@@ -7,6 +7,7 @@ import { useCafe } from '../context/CafeContext';
 import { apiFetch } from '../lib/api';
 import AuthModal from './AuthModal';
 import PaymentModal from './PaymentModal';
+import CopyCodeButton from './CopyCodeButton';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 export type OrderType = 'DELIVERY' | 'PICKUP' | 'DINE_IN';
@@ -244,9 +245,13 @@ export default function CartDrawer({
         if (orderData.user) {
           setUser(orderData.user);
         }
+        const orderNumber = orderData.order_number || `ORD-${orderData.id}`;
+        try {
+          localStorage.setItem('last_tracked_order', orderNumber);
+        } catch {}
         setActiveOrder({
           id: orderData.id,
-          orderNumber: orderData.order_number || `ORD-${orderData.id}`,
+          orderNumber,
           totalAmount: orderData.total_amount_etb || orderTotal.toFixed(2),
         });
         // The customer has placed their order: immediately empty the cart so menu items don't remain
@@ -372,6 +377,47 @@ export default function CartDrawer({
                   <h4 className="font-display text-xl text-[var(--text)] font-bold">{t('Order Placed!')}</h4>
                   <p className="text-sm text-[var(--muted)] leading-relaxed">{orderSuccess}</p>
 
+                  {activeOrder?.orderNumber && (
+                    <div className="p-3 rounded-xl bg-surface border border-[var(--border)] flex flex-col gap-2 text-left">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[10px] uppercase tracking-wider text-[var(--muted)] font-bold block">{t('Order ID')}</span>
+                          <span className="font-mono text-sm font-bold text-[var(--text)] select-all truncate block">{activeOrder.orderNumber}</span>
+                        </div>
+                        <CopyCodeButton value={activeOrder.orderNumber} />
+                      </div>
+                      <div className="flex items-center gap-2 pt-1.5 border-t border-[var(--border)]/60">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const code = activeOrder.orderNumber;
+                            onClose();
+                            if (typeof window !== 'undefined') {
+                              window.dispatchEvent(new CustomEvent('bunahub:track-code', { detail: { code, mode: 'ORDER' } }));
+                              const el = document.getElementById('track');
+                              if (el) {
+                                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                              } else {
+                                window.location.href = `/account?tab=orders&highlight=${encodeURIComponent(code)}`;
+                              }
+                            }
+                          }}
+                          className="flex-1 py-1.5 px-2.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/40 text-[11px] font-bold hover:brightness-110 transition-all cursor-pointer flex items-center justify-center gap-1"
+                        >
+                          <i className="ph ph-magnifying-glass text-xs"></i>
+                          <span>{t('Check in Tracker')}</span>
+                        </button>
+                        <a
+                          href={`/account?tab=orders&highlight=${encodeURIComponent(activeOrder.orderNumber)}`}
+                          className="flex-1 py-1.5 px-2.5 rounded-lg border border-[var(--border)] text-[var(--text)] text-[11px] font-semibold hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all text-center flex items-center justify-center gap-1"
+                        >
+                          <i className="ph ph-receipt text-xs"></i>
+                          <span>{t('My Orders')}</span>
+                        </a>
+                      </div>
+                    </div>
+                  )}
+
                   {/* For guest customers: give opportunity to sign up and save details for future orders */}
                   {!user && (
                     <div className="p-3.5 rounded-xl bg-surface-container/80 border border-[var(--accent)]/40 text-left space-y-2 my-2">
@@ -417,6 +463,15 @@ export default function CartDrawer({
                     <i className="ph ph-warning-circle text-sm mt-0.5 shrink-0"></i>
                     <span>{orderError}</span>
                   </div>
+                  {activeOrder?.orderNumber && (
+                    <div className="p-3 rounded-xl bg-surface border border-[var(--border)] flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase tracking-wider text-[var(--muted)] font-bold block">{t('Order ID')}</span>
+                        <span className="font-mono text-sm font-bold text-[var(--text)] select-all truncate block">{activeOrder.orderNumber}</span>
+                      </div>
+                      <CopyCodeButton value={activeOrder.orderNumber} />
+                    </div>
+                  )}
                   <button
                     onClick={() => setOrderError(null)}
                     className="w-full py-3 px-6 rounded-full border border-[var(--border)] text-[var(--muted)] font-bold text-xs uppercase tracking-wider hover:bg-outline-variant/10 transition-all"

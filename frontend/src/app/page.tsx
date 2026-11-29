@@ -21,6 +21,8 @@ import { formatEthiopianTime } from '../utils/ethiopianTime';
 import { useCafe, DEFAULT_HERO_SLIDES, DEFAULT_DINING_SLIDES } from '../context/CafeContext';
 import ProfileDropdown from '../components/ProfileDropdown';
 import NotificationsDropdown from '../components/NotificationsDropdown';
+import CopyCodeButton from '../components/CopyCodeButton';
+import { formatOrderType } from '../utils/translations';
 
 const PENDING_RESERVATION_KEY = 'artisanal-reserve:pending-reservation';
 
@@ -80,6 +82,31 @@ export interface DeliveryZone {
     name: string;
     delivery_fee_etb: string;
 }
+
+interface TrackOrderSummary {
+    order_number: string;
+    status: string;
+    order_type: string;
+    table_number?: string;
+    total_amount_etb: string;
+    payment_state?: string;
+    created_at: string;
+    items?: Array<{ item_name: string; quantity: number }>;
+}
+
+interface TrackReservationSummary {
+    id: number;
+    order_code?: string;
+    name: string;
+    party_size: number;
+    date_time: string;
+    status: string;
+    contact_phone?: string;
+}
+
+type TrackDetails =
+    | { kind: 'ORDER'; order: TrackOrderSummary }
+    | { kind: 'RESERVATION'; reservation: TrackReservationSummary };
 
 /**
  * Render the server cart in the drawer's line shape.
@@ -192,14 +219,30 @@ export default function Home() {
     // "BH-1024 ready for pickup" for any input, which told customers their order was
     // ready before it existed. It now asks the API about their actual orders.
     // Order and reservation tracking.
+    const [trackMode, setTrackMode] = useState<'ORDER' | 'RESERVATION'>('ORDER');
     const [trackCode, setTrackCode] = useState('');
     const [trackResult, setTrackResult] = useState<string | null>(null);
+    const [trackDetails, setTrackDetails] = useState<TrackDetails | null>(null);
     const [trackLink, setTrackLink] = useState<{ text: string; href: string } | null>(null);
+    const [trackAuthPrompt, setTrackAuthPrompt] = useState(false);
     const [isTracking, setIsTracking] = useState(false);
+    const [recentCodes, setRecentCodes] = useState<{ order?: string; reservation?: string }>({});
 
-    const handleTrackSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const code = trackCode.trim();
+    const refreshRecentCodes = useCallback(() => {
+        if (typeof window === 'undefined') return;
+        try {
+            const ord = localStorage.getItem('last_tracked_order') || undefined;
+            const res = localStorage.getItem('last_tracked_reservation') || undefined;
+            setRecentCodes({ order: ord, reservation: res });
+        } catch {}
+    }, []);
+
+    useEffect(() => {
+        refreshRecentCodes();
+    }, [refreshRecentCodes]);
+
+    const runTrackerLookup = useCallback(async (rawCode: string, explicitMode?: 'ORDER' | 'RESERVATION') => {
+        const code = rawCode.trim().replace(/^#/, '');
         if (!code) {
             if (!user) {
                 setInitialAuthMode('LOGIN');
@@ -210,92 +253,84 @@ export default function Home() {
 
         setIsTracking(true);
         setTrackResult(null);
+        setTrackDetails(null);
         setTrackLink(null);
+        setTrackAuthPrompt(false);
 
-        const isResCode = code.toUpperCase().startsWith('RES-');
+        const upper = code.toUpperCase();
+        const isResCode = explicitMode === 'RESERVATION' || upper.startsWith('RES-');
+        const tryResFirst = isResCode;
+        let orderAuthRequired = false;
 
         try {
-            if (isResCode) {
+            const findReservation = async () => {
                 const res = await apiFetch(`/api/v1/reservations/?search=${encodeURIComponent(code)}`);
-                if (res.ok) {
-                    const data = await res.json();
-                    const list = Array.isArray(data) ? data : data.results || [];
-                    const match = list.find(
-                        (r: { order_code: string; id: number }) =>
-                            r.order_code?.toUpperCase() === code.toUpperCase() || String(r.id) === code
-                    );
-                    if (match) {
-                        const dateFormatted = new Date(match.date_time).toLocaleString(
-                            language === 'am' ? 'am-ET' : 'en-ET',
-                            { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }
-                        );
-                        const statusText = t(match.status);
-                        const partyText = `${match.party_size} ${t(match.party_size === 1 ? 'guest' : 'guests')}`;
-                        setTrackResult(
-                            `${match.order_code} · ${t('Table Reservation')} (${match.name}, ${partyText}) · ${statusText} · ${dateFormatted}`
-                        );
-                        if (user) {
-                            setTrackLink({ text: t('View Details'), href: '/account?tab=reservations' });
-                        }
-                        setIsTracking(false);
-                        return;
-                    }
-                }
-            }
+                if (!res.ok) return null;
+                const data = await res.json();
+                const list = Array.isArray(data) ? data : data.results || [];
+                return list.find(
+                    (r: { order_code?: string; id: number }) =>
+                        r.order_code?.toUpperCase() === upper || String(r.id) === code
+                ) || null;
+            };
 
-            // Check orders
-            const res = await apiFetch(`/api/v1/orders/?search=${encodeURIComponent(code)}`);
-            if (res.ok) {
+            const findOrder = async () => {
+                const res = await apiFetch(`/api/v1/orders/?search=${encodeURIComponent(code)}`);
+                if (res.status === 401) {
+                    orderAuthRequired = true;
+                    return null;
+                }
+                if (!res.ok) return null;
                 const data = await res.json();
                 const orders = Array.isArray(data) ? data : data.results || [];
-                const match = orders.find(
-                    (order: { order_number: string }) =>
-                        order.order_number?.toUpperCase() === code.toUpperCase()
-                );
-                if (match) {
-                    const statusLabel = t(match.status.replace(/_/g, ' ').toLowerCase());
-                    setTrackResult(`${match.order_number} · ${t('Order')} · ${statusLabel}`);
+                return orders.find(
+                    (order: { order_number?: string }) =>
+                        order.order_number?.toUpperCase() === upper
+                ) || null;
+            };
+
+            if (tryResFirst) {
+                const resMatch = await findReservation();
+                if (resMatch) {
+                    setTrackMode('RESERVATION');
+                    setTrackDetails({ kind: 'RESERVATION', reservation: resMatch });
                     if (user) {
-                        setTrackLink({ text: t('View Details'), href: '/account?tab=orders' });
+                        const codeKey = resMatch.order_code || String(resMatch.id);
+                        setTrackLink({ text: t('View in Account'), href: `/account?tab=reservations&highlight=${encodeURIComponent(codeKey)}` });
                     }
-                    setIsTracking(false);
                     return;
                 }
             }
 
-            // If not found in orders and didn't start with RES-, also check reservations
-            if (!isResCode) {
-                const resRes = await apiFetch(`/api/v1/reservations/?search=${encodeURIComponent(code)}`);
-                if (resRes.ok) {
-                    const data = await resRes.json();
-                    const list = Array.isArray(data) ? data : data.results || [];
-                    const match = list.find(
-                        (r: { order_code: string; id: number }) =>
-                            r.order_code?.toUpperCase() === code.toUpperCase() || String(r.id) === code
-                    );
-                    if (match) {
-                        const dateFormatted = new Date(match.date_time).toLocaleString(
-                            language === 'am' ? 'am-ET' : 'en-ET',
-                            { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }
-                        );
-                        const statusText = t(match.status);
-                        const partyText = `${match.party_size} ${t(match.party_size === 1 ? 'guest' : 'guests')}`;
-                        setTrackResult(
-                            `${match.order_code} · ${t('Table Reservation')} (${match.name}, ${partyText}) · ${statusText} · ${dateFormatted}`
-                        );
-                        if (user) {
-                            setTrackLink({ text: t('View Details'), href: '/account?tab=reservations' });
-                        }
-                        setIsTracking(false);
-                        return;
+            const orderMatch = await findOrder();
+            if (orderMatch) {
+                setTrackMode('ORDER');
+                setTrackDetails({ kind: 'ORDER', order: orderMatch });
+                if (user) {
+                    setTrackLink({ text: t('View in Account'), href: `/account?tab=orders&highlight=${encodeURIComponent(orderMatch.order_number)}` });
+                }
+                return;
+            }
+
+            if (!tryResFirst) {
+                const resMatch = await findReservation();
+                if (resMatch) {
+                    setTrackMode('RESERVATION');
+                    setTrackDetails({ kind: 'RESERVATION', reservation: resMatch });
+                    if (user) {
+                        const codeKey = resMatch.order_code || String(resMatch.id);
+                        setTrackLink({ text: t('View in Account'), href: `/account?tab=reservations&highlight=${encodeURIComponent(codeKey)}` });
                     }
+                    return;
                 }
             }
 
-            // Not found
-            if (isResCode) {
+            if (orderAuthRequired && !user && !isResCode) {
+                setTrackAuthPrompt(true);
+                setTrackResult(t('Please sign in to view details for this order.'));
+            } else if (isResCode) {
                 setTrackResult(`${t('No reservation with that code on your account.')} (${code})`);
-            } else if (code.toUpperCase().startsWith('ORD-') || code.toUpperCase().startsWith('BH')) {
+            } else if (upper.startsWith('ORD-') || upper.startsWith('BH')) {
                 setTrackResult(`${t('No order with that code on your account.')} (${code})`);
             } else {
                 setTrackResult(`${t('No order or reservation with that code on your account.')} (${code})`);
@@ -305,7 +340,26 @@ export default function Home() {
         } finally {
             setIsTracking(false);
         }
+    }, [user, t]);
+
+    const handleTrackSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        await runTrackerLookup(trackCode, trackMode);
     };
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const handler = (event: Event) => {
+            const detail = (event as CustomEvent<{ code?: string; mode?: 'ORDER' | 'RESERVATION' }>).detail;
+            if (!detail?.code) return;
+            refreshRecentCodes();
+            setTrackCode(detail.code);
+            if (detail.mode) setTrackMode(detail.mode);
+            void runTrackerLookup(detail.code, detail.mode);
+        };
+        window.addEventListener('bunahub:track-code', handler);
+        return () => window.removeEventListener('bunahub:track-code', handler);
+    }, [refreshRecentCodes, runTrackerLookup]);
 
     // Signed-in customers get a cart in the database (it survives a refresh, a closed
     // tab and a second device). Guests keep theirs locally and it is merged at sign-in.
@@ -403,7 +457,12 @@ export default function Home() {
                 clearPendingReservation();
                 try {
                     const created = await res.json();
-                    setBookingCode(typeof created?.order_code === 'string' ? created.order_code : null);
+                    const code = typeof created?.order_code === 'string' ? created.order_code : null;
+                    setBookingCode(code);
+                    if (code && typeof window !== 'undefined') {
+                        try { localStorage.setItem('last_tracked_reservation', code); } catch {}
+                        refreshRecentCodes();
+                    }
                 } catch {
                     setBookingCode(null);
                 }
@@ -1478,16 +1537,43 @@ export default function Home() {
                                                     </button>
                                                     <p id="bk-note" className="text-[13.5px] italic text-[var(--muted)]">{t('No deposit — we hold your table for 20 minutes.')}</p>
                                                 </div>
-                                                {bookingStatus === 'SUCCESS' && (
-                                                    <p className="text-[var(--accent)] font-semibold text-sm">
-                                                        {t('Your table is booked! We\'ll call you shortly to confirm.')}
-                                                        {bookingCode && (
-                                                            <span className="block text-[var(--muted)] font-normal mt-1">
-                                                                {t('Keep this code to track your booking:')}{' '}
-                                                                <span className="font-mono font-bold text-[var(--text)]">{bookingCode}</span>
-                                                            </span>
+                                                {(bookingStatus === 'SUCCESS' || bookingCode) && (
+                                                    <div className="p-3.5 rounded-[14px] bg-[var(--accent-soft)]/50 border border-[var(--accent)]/40 space-y-2">
+                                                        {bookingStatus === 'SUCCESS' && (
+                                                            <p className="text-[var(--accent)] font-semibold text-sm flex items-center gap-1.5">
+                                                                <i className="ph ph-check-circle text-base"></i>
+                                                                <span>{t("Your table is booked! We'll call you shortly to confirm.")}</span>
+                                                            </p>
                                                         )}
-                                                    </p>
+                                                        {bookingCode && (
+                                                            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                                                <div className="min-w-0">
+                                                                    <span className="block text-[11px] uppercase tracking-wider text-[var(--muted)] font-bold">
+                                                                        {t('Reservation ID')}
+                                                                    </span>
+                                                                    <span className="font-mono text-sm font-bold text-[var(--text)] select-all">
+                                                                        {bookingCode}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="flex items-center gap-2 shrink-0">
+                                                                    <CopyCodeButton value={bookingCode} />
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setTrackMode('RESERVATION');
+                                                                            setTrackCode(bookingCode);
+                                                                            void runTrackerLookup(bookingCode, 'RESERVATION');
+                                                                            document.getElementById('track')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                                                        }}
+                                                                        className="px-3 py-1 rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] text-[11.5px] font-bold hover:brightness-110 transition-all cursor-pointer flex items-center gap-1"
+                                                                    >
+                                                                        <span>{t('Check in Tracker')}</span>
+                                                                        <i className="ph ph-arrow-down text-xs"></i>
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 )}
                                                 {bookingStatus === 'ERROR' && (
                                                     <p className="text-red-500 dark:text-red-400 text-sm">
@@ -1514,7 +1600,7 @@ export default function Home() {
                 </main>
 
                 {/* ======================= FOOTER ======================= */}
-                <footer id="track" className="scroll-mt-20 mt-10 bg-[var(--bg-deep)] border-t border-[var(--border)]">
+                <footer className="mt-10 bg-[var(--bg-deep)] border-t border-[var(--border)]">
                     <div className="max-w-[1360px] mx-auto px-4 sm:px-6 pt-14 pb-8">
                         <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
                             <div>
@@ -1575,26 +1661,224 @@ export default function Home() {
                                     )}
                                 </ul>
                             </div>
-                            <div>
+                            <div id="track" className="scroll-mt-24">
                                 <h3 className="font-display text-[20px]">{t('Track order or reservation')}</h3>
-                                <p className="mt-4 text-[14.5px] text-[var(--muted)]">{t('Check order status (ORD-...) or table reservation (RES-...). Or call pickup by phone — +251 11 555 0148.')}</p>
-                                <form id="track-form" className="mt-3 flex gap-2.5" onSubmit={handleTrackSubmit}>
+                                <p className="mt-2 text-[14px] text-[var(--muted)]">{t('Paste your Order ID or Table Reservation ID below to check status right away.')}</p>
+
+                                {/* Order ID / Reservation ID selector tabs */}
+                                <div className="mt-3 flex flex-wrap items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setTrackMode('ORDER');
+                                            if (!trackCode && recentCodes.order) setTrackCode(recentCodes.order);
+                                        }}
+                                        className={`h-8 px-3.5 rounded-full text-[12.5px] font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                            trackMode === 'ORDER'
+                                                ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]'
+                                                : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)]'
+                                        }`}
+                                    >
+                                        <i className="ph ph-receipt text-sm"></i>
+                                        <span>{t('Order ID')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setTrackMode('RESERVATION');
+                                            if (!trackCode && recentCodes.reservation) setTrackCode(recentCodes.reservation);
+                                        }}
+                                        className={`h-8 px-3.5 rounded-full text-[12.5px] font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                            trackMode === 'RESERVATION'
+                                                ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]'
+                                                : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)]'
+                                        }`}
+                                    >
+                                        <i className="ph ph-calendar-check text-sm"></i>
+                                        <span>{t('Reservation ID')}</span>
+                                    </button>
+                                </div>
+
+                                {/* Quick-copy & check bar for recent IDs from this browser */}
+                                {(recentCodes.order || recentCodes.reservation) && (
+                                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                                        {recentCodes.order && (
+                                            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-2 border border-[var(--border)] text-[11px]">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setTrackMode('ORDER');
+                                                        setTrackCode(recentCodes.order!);
+                                                        void runTrackerLookup(recentCodes.order!, 'ORDER');
+                                                    }}
+                                                    className="font-mono font-bold text-[var(--accent)] hover:underline cursor-pointer"
+                                                >
+                                                    {recentCodes.order}
+                                                </button>
+                                                <CopyCodeButton value={recentCodes.order} compact />
+                                            </div>
+                                        )}
+                                        {recentCodes.reservation && (
+                                            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-2 border border-[var(--border)] text-[11px]">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setTrackMode('RESERVATION');
+                                                        setTrackCode(recentCodes.reservation!);
+                                                        void runTrackerLookup(recentCodes.reservation!, 'RESERVATION');
+                                                    }}
+                                                    className="font-mono font-bold text-[var(--accent)] hover:underline cursor-pointer"
+                                                >
+                                                    {recentCodes.reservation}
+                                                </button>
+                                                <CopyCodeButton value={recentCodes.reservation} compact />
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                <form id="track-form" className="mt-3 flex flex-wrap sm:flex-nowrap gap-2" onSubmit={handleTrackSubmit}>
                                     <input
                                         type="text"
                                         value={trackCode}
                                         onChange={(e) => setTrackCode(e.target.value)}
-                                        placeholder="ORD-20261015-9540 or RES-20261015-8479"
+                                        placeholder={trackMode === 'RESERVATION' ? 'RES-20261015-8479' : 'ORD-20261015-9540'}
                                         aria-label={t('Order or reservation code')}
-                                        className="field flex-1 h-11 px-4 text-[15px] min-w-0"
+                                        className="field flex-1 h-11 px-4 text-[14px] font-mono min-w-0"
                                     />
-                                    <button type="submit" disabled={isTracking} className="h-11 px-5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[15px] font-semibold hover:brightness-110 transition-all shrink-0 disabled:opacity-50">
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            try {
+                                                const clip = await navigator.clipboard?.readText();
+                                                if (clip) {
+                                                    const clean = clip.trim().replace(/^#/, '');
+                                                    setTrackCode(clean);
+                                                    const detectedMode = clean.toUpperCase().startsWith('RES-') ? 'RESERVATION' : 'ORDER';
+                                                    setTrackMode(detectedMode);
+                                                }
+                                            } catch {}
+                                        }}
+                                        title={t('Paste')}
+                                        className="h-11 px-3 rounded-full border border-[var(--border)] bg-surface-2 text-[var(--muted)] hover:text-[var(--accent)] hover:border-[var(--accent)] text-[13px] font-semibold transition-all shrink-0 cursor-pointer flex items-center gap-1"
+                                    >
+                                        <i className="ph ph-clipboard-text text-base"></i>
+                                        <span className="hidden sm:inline">{t('Paste')}</span>
+                                    </button>
+                                    <button type="submit" disabled={isTracking} className="h-11 px-5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[15px] font-semibold hover:brightness-110 transition-all shrink-0 disabled:opacity-50 cursor-pointer">
                                         {isTracking ? t('Checking...') : t('Check')}
                                     </button>
                                 </form>
+
+                                {trackDetails && trackDetails.kind === 'ORDER' && (
+                                    <div className="mt-4 p-4 rounded-2xl bg-surface-2 border border-[var(--border)] space-y-2.5 text-[13px]">
+                                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]/60">
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <span className="font-mono font-bold text-[var(--text)] select-all">{trackDetails.order.order_number}</span>
+                                                <CopyCodeButton value={trackDetails.order.order_number} compact />
+                                            </div>
+                                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]">
+                                                {t(trackDetails.order.status.replace(/_/g, ' ').toLowerCase())}
+                                            </span>
+                                        </div>
+                                        <div className="space-y-1 text-[12.5px] text-[var(--muted)]">
+                                            <p>
+                                                <strong className="text-[var(--text)]">{formatOrderType(trackDetails.order.order_type, t)}</strong>
+                                                {trackDetails.order.table_number ? ` · ${t('Table')} ${trackDetails.order.table_number}` : ''}
+                                                {' · '}
+                                                <strong className="text-[var(--accent)] font-mono">
+                                                    {Number(trackDetails.order.total_amount_etb).toFixed(2)} {language === 'am' ? 'ብር' : 'ETB'}
+                                                </strong>
+                                            </p>
+                                            {trackDetails.order.items && trackDetails.order.items.length > 0 && (
+                                                <p className="text-[var(--muted)] truncate">
+                                                    {trackDetails.order.items.map((it) => `${it.quantity}× ${tItem(it.item_name)}`).join(', ')}
+                                                </p>
+                                            )}
+                                            <p className="text-[11.5px]">
+                                                {trackDetails.order.payment_state === 'paid'
+                                                    ? t('Paid')
+                                                    : t('Awaiting Payment')}
+                                                {' · '}
+                                                {new Date(trackDetails.order.created_at).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                                            </p>
+                                        </div>
+                                        {trackLink && (
+                                            <Link
+                                                href={trackLink.href}
+                                                className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-[var(--accent)] hover:underline pt-1"
+                                            >
+                                                <span>{trackLink.text}</span>
+                                                <i className="ph ph-arrow-right text-xs"></i>
+                                            </Link>
+                                        )}
+                                    </div>
+                                )}
+
+                                {trackDetails && trackDetails.kind === 'RESERVATION' && (
+                                    <div className="mt-4 p-4 rounded-2xl bg-surface-2 border border-[var(--border)] space-y-2.5 text-[13px]">
+                                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]/60">
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <span className="font-mono font-bold text-[var(--text)] select-all">
+                                                    {trackDetails.reservation.order_code || `#${trackDetails.reservation.id}`}
+                                                </span>
+                                                <CopyCodeButton
+                                                    value={trackDetails.reservation.order_code || String(trackDetails.reservation.id)}
+                                                    compact
+                                                />
+                                            </div>
+                                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]">
+                                                {t(trackDetails.reservation.status)}
+                                            </span>
+                                        </div>
+                                        <div className="space-y-1 text-[12.5px] text-[var(--muted)]">
+                                            <p>
+                                                <strong className="text-[var(--text)]">{trackDetails.reservation.name}</strong>
+                                                {' · '}
+                                                <span>{trackDetails.reservation.party_size} {t(trackDetails.reservation.party_size === 1 ? 'guest' : 'guests')}</span>
+                                            </p>
+                                            <p className="text-[var(--text)] font-medium">
+                                                {new Date(trackDetails.reservation.date_time).toLocaleString(locale, {
+                                                    month: 'short',
+                                                    day: 'numeric',
+                                                    hour: 'numeric',
+                                                    minute: '2-digit',
+                                                })}
+                                                {' · '}
+                                                <span className="text-[var(--gold)]">🇪🇹 {formatEthiopianTime(trackDetails.reservation.date_time, language)}</span>
+                                            </p>
+                                            {trackDetails.reservation.contact_phone && (
+                                                <p className="text-[11.5px] font-mono">{trackDetails.reservation.contact_phone}</p>
+                                            )}
+                                        </div>
+                                        {trackLink && (
+                                            <Link
+                                                href={trackLink.href}
+                                                className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-[var(--accent)] hover:underline pt-1"
+                                            >
+                                                <span>{trackLink.text}</span>
+                                                <i className="ph ph-arrow-right text-xs"></i>
+                                            </Link>
+                                        )}
+                                    </div>
+                                )}
+
                                 {trackResult && (
-                                    <div className="mt-4 flex flex-wrap items-center gap-2 text-[14.5px] text-[var(--gold)]">
+                                    <div className="mt-4 flex flex-wrap items-center gap-2 text-[14px] text-[var(--gold)]">
                                         <span className="w-1.5 h-1.5 rounded-full bg-[var(--gold)] shrink-0"></span>
                                         <span>{trackResult}</span>
+                                        {trackAuthPrompt && !user && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setInitialAuthMode('LOGIN');
+                                                    setIsAuthModalOpen(true);
+                                                }}
+                                                className="underline ml-1 font-semibold text-[var(--accent)] hover:brightness-125 transition-all cursor-pointer"
+                                            >
+                                                {t('Sign In')}
+                                            </button>
+                                        )}
                                         {trackLink && (
                                             <Link
                                                 href={trackLink.href}

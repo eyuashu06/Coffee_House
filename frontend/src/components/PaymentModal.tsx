@@ -6,6 +6,7 @@ import { useCafe } from '../context/CafeContext';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import EthiopianPhoneInput from './EthiopianPhoneInput';
+import CopyCodeButton from './CopyCodeButton';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface PaymentModalProps {
@@ -486,7 +487,11 @@ export default function PaymentModal({
             </div>
             <div>
               <h3 className="font-display text-lg sm:text-xl font-bold text-[var(--accent)]">{t('Choose Payment Method')}</h3>
-              <p className="text-[12px] text-[var(--muted)]">{t('Order')} #{orderNumber} • <strong className="text-[var(--text)]">{birr} {totalAmountEtb}</strong></p>
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--muted)]">
+                <span>{t('Order')} #{orderNumber}</span>
+                <CopyCodeButton value={orderNumber} compact />
+                <span>• <strong className="text-[var(--text)]">{birr} {totalAmountEtb}</strong></span>
+              </div>
             </div>
           </div>
           <button

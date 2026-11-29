@@ -5,6 +5,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import AuthModal from './AuthModal';
+import CopyCodeButton from './CopyCodeButton';
 import LanguageToggle from './LanguageToggle';
 
 interface AssistantItem {
@@ -486,9 +487,10 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
                     {msg.orders && msg.orders.length > 0 && (
                       <div className="border-t border-[var(--border)] pt-2 text-[11px] text-[var(--muted)] space-y-1">
                         {msg.orders.map(order => (
-                          <p key={order.order_number} className="flex items-center gap-1.5">
+                          <p key={order.order_number} className="flex flex-wrap items-center gap-1.5">
                             <i className="ph ph-receipt text-[var(--accent)]"></i>
-                            <span className="font-semibold text-[var(--text)]">{order.order_number}</span>
+                            <span className="font-mono font-semibold text-[var(--text)]">{order.order_number}</span>
+                            <CopyCodeButton value={order.order_number} compact />
                             {order.status_label && <span>· {order.status_label}</span>}
                             <span>· {Number(order.total_etb).toFixed(0)} ETB</span>
                           </p>

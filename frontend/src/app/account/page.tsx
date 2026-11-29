@@ -19,6 +19,7 @@ import AuthModal from '../../components/AuthModal';
 import { formatEthiopianTime } from '../../utils/ethiopianTime';
 import { formatOrderType } from '../../utils/translations';
 import AssistantChat from '../../components/AssistantChat';
+import CopyCodeButton from '../../components/CopyCodeButton';
 
 interface OrderItem {
   id: number;
@@ -269,6 +270,8 @@ export default function AccountPage() {
   const [payOrder, setPayOrder] = useState<Order | null>(null);
   const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
   const [isResumingChapa, setIsResumingChapa] = useState(false);
+  const [lookupCode, setLookupCode] = useState('');
+  const [lookupFeedback, setLookupFeedback] = useState<string | null>(null);
   const [reorderingId, setReorderingId] = useState<number | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<number | null>(null);
   const ordersRef = useRef<Order[]>([]);
@@ -929,6 +932,13 @@ export default function AccountPage() {
               : t('Confirming your payment with the gateway…')}
           </p>
 
+          {orderNum && (
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface border border-[var(--border)]">
+              <span className="text-[11px] font-mono font-bold text-[var(--text)] select-all">{orderNum}</span>
+              <CopyCodeButton value={orderNum} compact />
+            </div>
+          )}
+
           {isIncomplete && orderIdForRetry && (
             <button
               type="button"
@@ -1173,6 +1183,76 @@ export default function AccountPage() {
           <button onClick={() => handleTabChange('profile')} className={`h-9 px-4 rounded-full text-[13.5px] whitespace-nowrap transition-colors shrink-0 ${activeTab === 'profile' ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)] font-semibold' : 'bg-surface-2 text-[var(--muted)] border border-[var(--border)] hover:border-[var(--accent)]'}`}>{t('Profile Settings')}</button>
         </div>
 
+        {/* QUICK ID CHECK BAR FOR ORDER OR RESERVATION */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const code = lookupCode.trim().replace(/^#/, '');
+            if (!code) return;
+            setLookupFeedback(null);
+            const upper = code.toUpperCase();
+            const orderMatch = orders.find((o) => o.order_number?.toUpperCase() === upper);
+            const resMatch = reservations.find(
+              (r) => r.order_code?.toUpperCase() === upper || String(r.id) === code
+            );
+            if (orderMatch) {
+              setActiveTab('orders');
+              setHighlightCode(orderMatch.order_number);
+              setTimeout(() => {
+                document.getElementById(`item-${orderMatch.order_number}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }, 120);
+            } else if (resMatch) {
+              setActiveTab('reservations');
+              const codeKey = resMatch.order_code || String(resMatch.id);
+              setHighlightCode(codeKey);
+              setTimeout(() => {
+                document.getElementById(`item-${codeKey}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }, 120);
+            } else {
+              setLookupFeedback(`${t('No matching order or reservation found for')} ${code}`);
+            }
+          }}
+          className="mb-5 p-3 rounded-2xl bg-surface-2 border border-[var(--border)] flex flex-col sm:flex-row sm:items-center gap-2.5"
+        >
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <i className="ph ph-magnifying-glass text-[var(--accent)] text-base shrink-0"></i>
+            <input
+              type="text"
+              value={lookupCode}
+              onChange={(e) => {
+                setLookupCode(e.target.value);
+                if (lookupFeedback) setLookupFeedback(null);
+              }}
+              placeholder={t('Paste Order ID (ORD-...) or Reservation ID (RES-...)')}
+              className="flex-1 h-9 px-3 rounded-xl bg-surface border border-[var(--border)] text-[13px] font-mono text-[var(--text)] focus:outline-none focus:border-[var(--accent)] min-w-0"
+            />
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const text = await navigator.clipboard?.readText();
+                  if (text) setLookupCode(text.trim());
+                } catch {}
+              }}
+              className="h-9 px-3 rounded-xl border border-[var(--border)] bg-surface text-[var(--muted)] hover:text-[var(--accent)] hover:border-[var(--accent)] text-[12px] font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <i className="ph ph-clipboard-text text-sm"></i>
+              <span>{t('Paste')}</span>
+            </button>
+            <button
+              type="submit"
+              className="h-9 px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-[12.5px] font-bold hover:brightness-110 transition-all cursor-pointer"
+            >
+              {t('Check')}
+            </button>
+          </div>
+          {lookupFeedback && (
+            <p className="w-full text-[12px] text-amber-500 sm:mt-0.5">{lookupFeedback}</p>
+          )}
+        </form>
+
         {/* TAB: ORDERS */}
         {activeTab === 'orders' && (
           <div className="space-y-6 sm:space-y-8 animate-fade-in">
@@ -1209,9 +1289,10 @@ export default function AccountPage() {
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 pb-2.5 mb-2.5 border-b border-[var(--border)]/60">
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-mono text-[13px] sm:text-[14.5px] font-bold tracking-tight text-[var(--text)]">
+                                <span className="font-mono text-[13px] sm:text-[14.5px] font-bold tracking-tight text-[var(--text)] select-all">
                                   #{order.order_number}
                                 </span>
+                                <CopyCodeButton value={order.order_number} compact />
                                 <span className="text-[10.5px] sm:text-[11px] px-1.5 py-0.5 rounded-md bg-surface border border-[var(--border)] text-[var(--muted)] font-medium">
                                   {formatOrderType(order.order_type, t)} {order.table_number ? `(${t('Table')} ${order.table_number})` : ''}
                                 </span>
@@ -1531,9 +1612,10 @@ export default function AccountPage() {
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 pb-2.5 border-b border-[var(--border)]/60">
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-mono text-[13px] sm:text-[14.5px] font-bold text-[var(--text)]">
+                                <span className="font-mono text-[13px] sm:text-[14.5px] font-bold text-[var(--text)] select-all">
                                   #{order.order_number}
                                 </span>
+                                <CopyCodeButton value={order.order_number} compact />
                                 <span className="text-[10.5px] px-1.5 py-0.5 rounded-md bg-surface border border-[var(--border)] text-[var(--muted)] font-medium">
                                   {formatOrderType(order.order_type, t)}
                                 </span>
@@ -1651,7 +1733,12 @@ export default function AccountPage() {
                       }`}
                     >
                       <div>
-                        <p className="text-[11.5px] sm:text-[12px] font-mono text-[var(--muted)] mb-0.5 tracking-wide">{res.order_code || `#${res.id}`}</p>
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                          <p className="text-[11.5px] sm:text-[12px] font-mono font-bold text-[var(--text)] tracking-wide select-all">
+                            {res.order_code || `#${res.id}`}
+                          </p>
+                          <CopyCodeButton value={res.order_code || String(res.id)} compact />
+                        </div>
                         <p className="text-[13px] sm:text-[13.5px] text-[var(--muted)] mb-1">{t('Reservation for')} <span className="font-semibold text-[var(--text)]">{res.name}</span></p>
                         <div className="flex flex-wrap items-center gap-2 mb-1">
                           <p className="text-[13.5px] sm:text-[14.5px] font-semibold">{new Date(res.date_time).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}</p>

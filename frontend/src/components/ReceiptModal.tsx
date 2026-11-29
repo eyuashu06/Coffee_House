@@ -4,6 +4,7 @@ import React from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useCafe } from '../context/CafeContext';
 import { formatOrderType } from '../utils/translations';
+import CopyCodeButton from './CopyCodeButton';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface OrderItem {
@@ -104,7 +105,10 @@ ${t('Thank you for visiting')} ${cafeName}!
             <span className="material-symbols-outlined text-[var(--accent)] text-2xl">receipt_long</span>
             <div>
               <h3 className="font-bold text-[var(--accent)] text-sm tracking-wide">{t('RECEIPT CARD')}</h3>
-              <p className="text-[10px] text-[var(--muted)]">{t('Ref:', 'ቁጥር፦')} {ref}</p>
+              <div className="flex items-center gap-1.5 text-[10px] text-[var(--muted)]">
+                <span>{t('Ref:', 'ቁጥር፦')} <span className="font-mono font-bold text-[var(--text)]">{ref}</span></span>
+                <CopyCodeButton value={ref} compact />
+              </div>
             </div>
           </div>
           <button

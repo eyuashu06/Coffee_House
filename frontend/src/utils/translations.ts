@@ -1322,6 +1322,15 @@ export const itemDescriptionTranslations: Record<string, string> = {
   'Event / offer paused.': 'ዝግጅቱ / ቅናሹ ታግዷል።',
   'Event / offer deleted.': 'ዝግጅቱ / ቅናሹ ተሰርዟል።',
   'OFF': 'ቅናሽ',
+  'Order ID': 'የትዕዛዝ መለያ',
+  'Reservation ID': 'የቦታ ማስያዣ መለያ',
+  'Paste': 'ለጥፍ',
+  'Check in Tracker': 'ሁኔታውን ያረጋግጡ',
+  'View in Account': 'በመለያ ይመልከቱ',
+  'Please sign in to view details for this order.': 'የዚህን ትዕዛዝ ዝርዝር ለማየት እባክዎ ይግቡ።',
+  'Paste Order ID (ORD-...) or Reservation ID (RES-...)': 'የትዕዛዝ (ORD-...) ወይም የቦታ ማስያዣ (RES-...) መለያ ያስገቡ',
+  'Paste your Order ID or Table Reservation ID below to check status right away.': 'የትዕዛዝ ወይም የጠረጴዛ ማስያዣ መለያዎን ከታች በማስገባት ሁኔታውን ወዲያውኑ ያረጋግጡ።',
+  'No matching order or reservation found for': 'የተዛመደ ትዕዛዝ ወይም ቦታ ማስያዝ አልተገኘም ለ፦',
 };
 
 /**
