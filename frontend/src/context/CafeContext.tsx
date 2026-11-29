@@ -22,8 +22,8 @@ export const DEFAULT_HERO_SLIDES: HomepageSlide[] = [
   },
   {
     src: '/images/ethiopian_gathering_pizza.jpg',
-    alt: 'Ethiopian friends gathered around a cafe table sharing fresh pizza and crispy fries',
-    caption: 'Friends gathered together enjoying fresh pizza and crispy fries at the cafe.',
+    alt: 'Friends gathered at a cafe table smiling and sharing wood-fired pizzas',
+    caption: 'Friends gathered together enjoying freshly baked wood-fired pizza at the cafe.',
   },
   {
     src: '/images/ethiopian_roasting.jpg',
@@ -45,8 +45,8 @@ export const DEFAULT_HERO_SLIDES: HomepageSlide[] = [
 export const DEFAULT_DINING_SLIDES: HomepageSlide[] = [
   {
     src: '/images/ethiopian_gathering_pizza.jpg',
-    alt: 'Ethiopian friends gathered together sharing freshly baked pizza and golden fries',
-    caption: 'Friends gathered together enjoying fresh pizza and crispy fries at the cafe.',
+    alt: 'Friends gathered at a cafe table smiling and sharing freshly baked pizza',
+    caption: 'Friends gathered together enjoying freshly baked wood-fired pizza at the cafe.',
   },
   {
     src: '/images/ethiopian_cafe_food_5.jpg',

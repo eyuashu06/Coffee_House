@@ -1310,6 +1310,7 @@ export const itemDescriptionTranslations: Record<string, string> = {
   'Failed to reset homepage images.': 'የመነሻ ገጽ ፎቶዎችን ወደ መነሻ መመለስ አልተቻለም።',
   'Three slow pours — abol, tona, and baraka — from our clay jebena.': 'ከሸክላ ጀበናችን በዝግታ የሚቀዳ ሦስት ዙር ቡና — አቦል፣ ጦና እና በረካ።',
   'Friends gathered together enjoying fresh pizza and crispy fries at the cafe.': 'ጓደኛሞች በካፌው አንድ ላይ ተሰባስበው ትኩስ ፒዛ እና ጥብስ ድንች ሲቋደሱ።',
+  'Friends gathered together enjoying freshly baked wood-fired pizza at the cafe.': 'ጓደኛሞች በካፌው አንድ ላይ ተሰባስበው ትኩስ ፒዛ ሲቋደሱ።',
   'Events & Special Offers': 'ዝግጅቶች እና ልዩ ቅናሾች',
   "What's Happening at Buna Hub": 'በቡና ሀብ ልዩ ዝግጅቶችና ቅናሾች',
   'Auto-applied at checkout': 'በክፍያ ጊዜ በራስ-ሰር ይቀነሳል',
