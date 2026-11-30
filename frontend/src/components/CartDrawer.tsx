@@ -7,6 +7,7 @@ import { useCafe } from '../context/CafeContext';
 import { apiFetch } from '../lib/api';
 import AuthModal from './AuthModal';
 import PaymentModal from './PaymentModal';
+import PhoneVerificationModal from './PhoneVerificationModal';
 import CopyCodeButton from './CopyCodeButton';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
@@ -78,7 +79,7 @@ export default function CartDrawer({
   onRemoveItem,
   onClearCart,
 }: CartDrawerProps) {
-  const { user, setUser } = useAuth();
+  const { user, setUser, sendPhoneOTP } = useAuth();
   const { t, tItem, language } = useLanguage();
   const { events } = useCafe();
   const birr = language === 'am' ? 'ብር' : 'ETB';
@@ -92,6 +93,22 @@ export default function CartDrawer({
   const [guestPhone, setGuestPhone] = useState('+251');
   const [guestName, setGuestName] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
+
+  // Phone OTP Verification Modal State
+  const [isPhoneOtpModalOpen, setIsPhoneOtpModalOpen] = useState(false);
+  const [phoneOtpDebugCode, setPhoneOtpDebugCode] = useState<string | null>(null);
+  const [phoneOtpSmsNote, setPhoneOtpSmsNote] = useState<string | null>(null);
+  const [verifiedPhone, setVerifiedPhone] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        return sessionStorage.getItem('verified_phone') || null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  });
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
 
   const normalizeEthiopianPhoneInput = (value: string) => {
     const trimmed = value.trim();
@@ -195,17 +212,22 @@ export default function CartDrawer({
     return () => { cancelled = true; };
   }, [isOpen]);
 
-  const processOrderSubmission = async () => {
+  const processOrderSubmission = async (
+    overrideUser?: any,
+    overridePhone?: string,
+    overrideName?: string
+  ) => {
     if (cartItems.length === 0) return;
 
     setIsSubmitting(true);
     setOrderSuccess(null);
     setOrderError(null);
 
-    const contactName = user
-      ? `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username
-      : guestName.trim() || 'Valued Guest';
-    const rawPhone = (user?.phone || guestPhone).trim();
+    const effectiveUser = overrideUser || user;
+    const contactName = effectiveUser
+      ? `${effectiveUser.first_name || ''} ${effectiveUser.last_name || ''}`.trim() || effectiveUser.username
+      : (overrideName || guestName).trim() || 'Valued Guest';
+    const rawPhone = (effectiveUser?.phone || overridePhone || guestPhone).trim();
     const contactPhone = rawPhone ? normalizeEthiopianPhoneInput(rawPhone) : rawPhone;
 
     const payload: Record<string, unknown> = {
@@ -275,7 +297,7 @@ export default function CartDrawer({
     }
   };
 
-  const handleCheckoutClick = () => {
+  const handleCheckoutClick = async () => {
     if (cartItems.length === 0) return;
 
     // A closed cafe cannot take the order, so do not open a payment modal for one.
@@ -293,8 +315,51 @@ export default function CartDrawer({
     }
     setPhoneError(null);
 
-    // Guest checkout is fully permitted: no forced login gate!
-    processOrderSubmission();
+    // If fulfillment is delivery, ensure address or zone is chosen
+    if (orderType === 'DELIVERY' && !fulfillmentReady) {
+      return;
+    }
+
+    // If phone has already been verified in this session, proceed directly
+    if (verifiedPhone && verifiedPhone === phoneToVerify) {
+      processOrderSubmission();
+      return;
+    }
+
+    // Direct to phone verification OTP code first before opening payment methods
+    setIsSendingOtp(true);
+    setOrderError(null);
+    try {
+      const res = await sendPhoneOTP(phoneToVerify, guestName.trim() || undefined);
+      if (res?.debug_otp) {
+        setPhoneOtpDebugCode(res.debug_otp);
+      }
+      if (res?.sms_note) {
+        setPhoneOtpSmsNote(res.sms_note);
+      }
+      setIsPhoneOtpModalOpen(true);
+    } catch (err: any) {
+      const msg = err?.message || '';
+      // If a recent code was already sent within rate-limit window, open entry so customer can enter it
+      if (msg.includes('wait') || msg.includes('moment') || msg.includes('429')) {
+        setIsPhoneOtpModalOpen(true);
+      } else {
+        setOrderError(msg || t('Failed to send verification code. Please check your phone number.'));
+      }
+    } finally {
+      setIsSendingOtp(false);
+    }
+  };
+
+  const handlePhoneVerified = async (verifiedUser?: any) => {
+    const currentPhone = normalizeEthiopianPhoneInput(user?.phone || guestPhone);
+    setVerifiedPhone(currentPhone);
+    try {
+      sessionStorage.setItem('verified_phone', currentPhone);
+    } catch {}
+    setIsPhoneOtpModalOpen(false);
+    // Proceed directly to order placement and open payment methods modal
+    await processOrderSubmission(verifiedUser, currentPhone, guestName);
   };
 
   /** Whether the currently selected fulfillment type has everything it needs. */
@@ -602,6 +667,7 @@ export default function CartDrawer({
                         }`}>
                           <span className="px-2 text-[11px] text-[var(--muted)] select-none shrink-0 border-r border-[var(--border)]">+251</span>
                           <input
+                            id="cart-phone-input"
                             type="tel"
                             value={guestPhone.startsWith('+251') ? guestPhone.slice(4) : guestPhone.replace(/[^\d]/g, '')}
                             onChange={(e) => {
@@ -825,16 +891,38 @@ export default function CartDrawer({
 
               <button
                 onClick={handleCheckoutClick}
-                disabled={isSubmitting || isClosedStore || !fulfillmentReady}
+                disabled={isSubmitting || isSendingOtp || isClosedStore || !fulfillmentReady}
                 className="w-full py-3.5 px-6 rounded-full bg-[var(--accent)] hover:brightness-110 text-[var(--accent-contrast)] font-bold text-sm uppercase tracking-wider shadow-lg flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
-                <span>{isSubmitting ? t('Processing Order...') : (language === 'am' ? 'ክፍያ ፈፅመው ይዘዙ' : t('Pay to Order'))}</span>
+                <span>
+                  {isSubmitting
+                    ? t('Processing Order...')
+                    : isSendingOtp
+                    ? (language === 'am' ? 'የማረጋገጫ ኮድ በመላክ ላይ...' : t('Sending verification code...'))
+                    : (language === 'am' ? 'ክፍያ ፈፅመው ይዘዙ' : t('Pay to Order'))}
+                </span>
                 <i className="ph ph-arrow-right text-base"></i>
               </button>
             </div>
           )}
         </div>
       </div>
+
+      {/* Phone OTP Verification Modal */}
+      <PhoneVerificationModal
+        isOpen={isPhoneOtpModalOpen}
+        onClose={() => setIsPhoneOtpModalOpen(false)}
+        phone={normalizeEthiopianPhoneInput(user?.phone || guestPhone)}
+        name={guestName}
+        initialDebugOtp={phoneOtpDebugCode}
+        initialSmsNote={phoneOtpSmsNote}
+        onVerified={handlePhoneVerified}
+        onChangePhone={() => {
+          setIsPhoneOtpModalOpen(false);
+          const el = document.getElementById('cart-phone-input');
+          if (el) el.focus();
+        }}
+      />
 
       {/* Auth Modal: optional sign in or post-order registration to save details */}
       <AuthModal
