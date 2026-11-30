@@ -41,27 +41,37 @@ class RestaurantSettings(models.Model):
         """
         Check if the current or given datetime falls within store operating hours.
         Schedule (East Africa Time / EAT, UTC+3):
-        - Monday - Thursday: 7:00 AM (1:00 ጧት) - 9:00 PM (3:00 ማታ / 21:00)
-        - Friday & Saturday: 7:00 AM (1:00 ጧት) - 10:00 PM (4:00 ማታ / 22:00)
-        - Sunday: 8:00 AM (2:00 ጧት) - 9:00 PM (3:00 ማታ / 21:00)
+        - Sunday - Thursday: Closes at 3:00 Night Ethiopian (21:00 / 9:00 PM EAT)
+          (Mon-Thu opens 7:00 AM EAT / 1:00 morning, Sun opens 8:00 AM EAT / 2:00 morning)
+        - Friday & Saturday: Closes at 4:00 Night Ethiopian (22:00 / 10:00 PM EAT)
+          (Fri-Sat opens 7:00 AM EAT / 1:00 morning)
         """
         import datetime
         from django.utils import timezone
+        import zoneinfo
+
+        try:
+            eat_tz = zoneinfo.ZoneInfo('Africa/Addis_Ababa')
+        except Exception:
+            eat_tz = datetime.timezone(datetime.timedelta(hours=3))
+
         if dt is None:
-            dt = timezone.localtime()
+            dt = datetime.datetime.now(eat_tz)
         elif timezone.is_aware(dt):
-            dt = timezone.localtime(dt)
+            dt = dt.astimezone(eat_tz)
+        else:
+            dt = dt.replace(tzinfo=eat_tz)
 
         weekday = dt.weekday()  # 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
         current_time = dt.time()
 
-        if weekday in (4, 5):  # Friday, Saturday: 07:00 to 22:00
+        if weekday in (4, 5):  # Friday, Saturday: 07:00 to 22:00 (closes at 4:00 night)
             open_time = datetime.time(7, 0)
             close_time = datetime.time(22, 0)
-        elif weekday == 6:  # Sunday: 08:00 to 21:00
+        elif weekday == 6:  # Sunday: 08:00 to 21:00 (closes at 3:00 night)
             open_time = datetime.time(8, 0)
             close_time = datetime.time(21, 0)
-        else:  # Monday - Thursday: 07:00 to 21:00
+        else:  # Monday - Thursday: 07:00 to 21:00 (closes at 3:00 night)
             open_time = datetime.time(7, 0)
             close_time = datetime.time(21, 0)
 
@@ -71,16 +81,14 @@ class RestaurantSettings(models.Model):
     def is_currently_open(self):
         """
         Returns true if the venue is currently open, accounting for both manual toggle
-        and the automated operating hours schedule.
+        and the operating hours schedule.
         """
         if not self.is_open:
             return False
         # When running in automated test suite, do not block order creation tests due to clock
         if getattr(settings, 'TESTING', False):
             return True
-        if self.auto_schedule:
-            return self.is_store_within_operating_hours()
-        return True
+        return self.is_store_within_operating_hours()
 
     def __str__(self):
         return f"Restaurant Settings ({'Open' if self.is_currently_open else 'Closed'})"

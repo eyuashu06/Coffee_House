@@ -17,7 +17,7 @@ import { apiFetch } from '../lib/api';
 import { useCart, readLocalCart, saveLocalCart, clearLocalCart } from '../lib/cart';
 import Link from 'next/link';
 import EthiopianPhoneInput from '../components/EthiopianPhoneInput';
-import { formatEthiopianTime } from '../utils/ethiopianTime';
+import { formatEthiopianTime, isWithinEthiopianOperatingHours } from '../utils/ethiopianTime';
 import { useCafe, DEFAULT_HERO_SLIDES, DEFAULT_DINING_SLIDES } from '../context/CafeContext';
 import ProfileDropdown from '../components/ProfileDropdown';
 import NotificationsDropdown from '../components/NotificationsDropdown';
@@ -176,42 +176,28 @@ export default function Home() {
     const [minDateTime, setMinDateTime] = useState('');
     const [maxDateTime, setMaxDateTime] = useState('');
     const isSubmittingReservationRef = useRef<boolean>(false);
-    const [isOpenNow, setIsOpenNow] = useState<boolean>(true);
+    const [isOpenNow, setIsOpenNow] = useState<boolean>(() => isWithinEthiopianOperatingHours());
 
     useEffect(() => {
         const checkStoreStatus = async () => {
+            const withinHours = isWithinEthiopianOperatingHours();
             try {
                 const res = await apiFetch('/api/v1/restaurant-settings/');
                 if (res.ok) {
                     const data = await res.json();
-                    if (typeof data.is_open === 'boolean') {
-                        setIsOpenNow(data.is_open);
-                        return;
-                    }
+                    const backendOpen = data.is_currently_open !== undefined
+                        ? Boolean(data.is_currently_open)
+                        : (data.is_open !== false);
+                    setIsOpenNow(backendOpen && withinHours);
+                    return;
                 }
             } catch {}
 
-            // Fallback calculation in East Africa Time (UTC+3)
-            const now = new Date();
-            const utc = now.getTime() + now.getTimezoneOffset() * 60000;
-            const eatTime = new Date(utc + 3600000 * 3);
-            const day = eatTime.getDay(); // 0 is Sunday, 5 is Friday, 6 is Saturday
-            const mins = eatTime.getHours() * 60 + eatTime.getMinutes();
-
-            if (day === 5 || day === 6) {
-                // Friday & Saturday: 07:00 (1:00 day) to 22:00 (4:00 night)
-                setIsOpenNow(mins >= 7 * 60 && mins < 22 * 60);
-            } else if (day === 0) {
-                // Sunday: 08:00 (2:00 day) to 21:00 (3:00 night)
-                setIsOpenNow(mins >= 8 * 60 && mins < 21 * 60);
-            } else {
-                // Monday - Thursday: 07:00 (1:00 day) to 21:00 (3:00 night)
-                setIsOpenNow(mins >= 7 * 60 && mins < 21 * 60);
-            }
+            setIsOpenNow(withinHours);
         };
 
         checkStoreStatus();
-        const timer = setInterval(checkStoreStatus, 300000); // Check every 5 minutes
+        const timer = setInterval(checkStoreStatus, 60000); // Check every minute
         return () => clearInterval(timer);
     }, []);
 
@@ -1191,7 +1177,7 @@ export default function Home() {
                                     {/* pb-24 keeps the last card clear of the floating chat button */}
                                     <div className="mt-8 sm:hidden flex flex-col gap-3 pb-24">
                                         {filteredItems.map((item) => {
-                                            const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_gathering_pizza.jpg';
+                                            const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_pizza_cafe_2.jpg';
                                             return (
                                                 <div
                                                     key={item.id}
@@ -1272,7 +1258,7 @@ export default function Home() {
                                     {/* Refined medium-sized cards for balanced, beautiful food & drink display */}
                                     <div className="mt-8 hidden sm:grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-4.5 pb-8">
                                         {filteredItems.map((item) => {
-                                            const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_gathering_pizza.jpg';
+                                            const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_pizza_cafe_2.jpg';
                                             return (
                                                 <div
                                                     key={item.id}
@@ -1586,8 +1572,8 @@ export default function Home() {
 
                                     <div className="hidden xl:block relative min-h-[440px]">
                                         <img
-                                            src="/images/ethiopian_gathering_pizza.jpg"
-                                            alt="Friends gathered together sharing wood-fired pizza and cafe drinks in Addis Ababa"
+                                            src="/images/ethiopian_pizza_cafe_2.jpg"
+                                            alt="Table with freshly baked artisan pizza and traditional Ethiopian coffee"
                                             decoding="async"
                                             loading="lazy"
                                             className="absolute inset-0 w-full h-full object-cover"

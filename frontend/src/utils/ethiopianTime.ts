@@ -64,3 +64,29 @@ export function formatEthiopianTime(
   const res = convertToEthiopianTime(d.getHours(), d.getMinutes());
   return lang === 'am' ? res.formattedAm : res.formattedEn;
 }
+
+/**
+ * Operating Hours check for Artisanal Reserve / Buna Hub:
+ * - Sunday - Thursday: Closes at 3:00 Night Ethiopian (21:00 / 9:00 PM EAT)
+ *   (Mon - Thu opens at 1:00 morning / 7:00 AM EAT, Sun opens at 2:00 morning / 8:00 AM EAT)
+ * - Friday & Saturday: Closes at 4:00 Night Ethiopian (22:00 / 10:00 PM EAT)
+ *   (Fri - Sat opens at 1:00 morning / 7:00 AM EAT)
+ */
+export function isWithinEthiopianOperatingHours(date: Date = new Date()): boolean {
+  // Convert time to East Africa Time (EAT = UTC+3, no DST)
+  const utc = date.getTime() + date.getTimezoneOffset() * 60000;
+  const eatTime = new Date(utc + 3600000 * 3);
+  const day = eatTime.getDay(); // 0 is Sunday, 5 is Friday, 6 is Saturday
+  const mins = eatTime.getHours() * 60 + eatTime.getMinutes();
+
+  if (day === 5 || day === 6) {
+    // Friday & Saturday: 07:00 (1:00 morning) to 22:00 (4:00 night)
+    return mins >= 7 * 60 && mins < 22 * 60;
+  } else if (day === 0) {
+    // Sunday: 08:00 (2:00 morning) to 21:00 (3:00 night)
+    return mins >= 8 * 60 && mins < 21 * 60;
+  } else {
+    // Monday - Thursday: 07:00 (1:00 morning) to 21:00 (3:00 night)
+    return mins >= 7 * 60 && mins < 21 * 60;
+  }
+}

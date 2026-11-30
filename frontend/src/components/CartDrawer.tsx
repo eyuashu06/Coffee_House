@@ -10,6 +10,7 @@ import PaymentModal from './PaymentModal';
 import PhoneVerificationModal from './PhoneVerificationModal';
 import CopyCodeButton from './CopyCodeButton';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { isWithinEthiopianOperatingHours } from '../utils/ethiopianTime';
 
 export type OrderType = 'DELIVERY' | 'PICKUP' | 'DINE_IN';
 
@@ -202,8 +203,14 @@ export default function CartDrawer({
         }
         if (venueRes.ok) {
           const venue = await venueRes.json();
-          setIsClosedStore(venue.is_open === false);
+          const openByHours = isWithinEthiopianOperatingHours();
+          const storeAvailable = venue.is_currently_open !== undefined
+            ? Boolean(venue.is_currently_open)
+            : (venue.is_open !== false);
+          setIsClosedStore(!storeAvailable || !openByHours);
           setOpeningHours(venue.opening_hours || '');
+        } else {
+          setIsClosedStore(!isWithinEthiopianOperatingHours());
         }
       } catch {
         // Zones are only needed for delivery; checkout still works without them.
