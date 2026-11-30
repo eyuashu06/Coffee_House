@@ -1191,7 +1191,7 @@ export default function Home() {
                                     {/* pb-24 keeps the last card clear of the floating chat button */}
                                     <div className="mt-8 sm:hidden flex flex-col gap-3 pb-24">
                                         {filteredItems.map((item) => {
-                                            const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_cafe.jpg';
+                                            const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_gathering_pizza.jpg';
                                             return (
                                                 <div
                                                     key={item.id}
@@ -1272,7 +1272,7 @@ export default function Home() {
                                     {/* Refined medium-sized cards for balanced, beautiful food & drink display */}
                                     <div className="mt-8 hidden sm:grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-4.5 pb-8">
                                         {filteredItems.map((item) => {
-                                            const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_cafe.jpg';
+                                            const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_gathering_pizza.jpg';
                                             return (
                                                 <div
                                                     key={item.id}
@@ -1586,8 +1586,8 @@ export default function Home() {
 
                                     <div className="hidden xl:block relative min-h-[440px]">
                                         <img
-                                            src="/images/ethiopian_cafe.jpg"
-                                            alt="Warm and inviting traditional Ethiopian coffee house gathering in Addis Ababa"
+                                            src="/images/ethiopian_gathering_pizza.jpg"
+                                            alt="Friends gathered together sharing wood-fired pizza and cafe drinks in Addis Ababa"
                                             decoding="async"
                                             loading="lazy"
                                             className="absolute inset-0 w-full h-full object-cover"

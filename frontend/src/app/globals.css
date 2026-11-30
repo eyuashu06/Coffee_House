@@ -146,8 +146,8 @@ html[data-text-size="large"] {
     z-index: -1;
     pointer-events: none;
     background-image:
-      linear-gradient(180deg, rgba(246, 239, 230, 0.84) 0%, rgba(237, 224, 209, 0.91) 100%),
-      url('/images/ethiopian_cafe.jpg');
+      linear-gradient(180deg, rgba(246, 239, 230, 0.88) 0%, rgba(237, 224, 209, 0.94) 100%),
+      url('/images/ethiopian_gathering_pizza.jpg');
     background-repeat: no-repeat;
     background-position: center;
     background-size: cover;
@@ -155,8 +155,8 @@ html[data-text-size="large"] {
 
   .dark .site-bg::before {
     background-image:
-      linear-gradient(180deg, rgba(26, 18, 16, 0.82) 0%, rgba(18, 12, 10, 0.89) 100%),
-      url('/images/ethiopian_cafe.jpg');
+      linear-gradient(180deg, rgba(26, 18, 16, 0.86) 0%, rgba(18, 12, 10, 0.92) 100%),
+      url('/images/ethiopian_gathering_pizza.jpg');
   }
 
   .glass-bar {

@@ -35,11 +35,6 @@ export const DEFAULT_HERO_SLIDES: HomepageSlide[] = [
     alt: 'Freshly baked artisan wood-fired pizza on a marble cafe table',
     caption: 'Crisp wood-fired pizza shared among friends and family.',
   },
-  {
-    src: '/images/ethiopian_cafe.jpg',
-    alt: 'Friends clinking warm cafe lattes and iced coffee at a wooden table',
-    caption: 'A warm gathering over fresh coffee in Addis Ababa.',
-  },
 ];
 
 export const DEFAULT_DINING_SLIDES: HomepageSlide[] = [

@@ -4803,7 +4803,7 @@ export default function ManagerDashboard() {
                             alt="Preview"
                             className="w-full h-full object-cover"
                             onError={(e) => {
-                              (e.target as HTMLImageElement).src = '/images/placeholder.jpg';
+                              (e.target as HTMLImageElement).src = '/images/ethiopian_gathering_pizza.jpg';
                             }}
                           />
                         </div>
