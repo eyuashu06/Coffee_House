@@ -1331,6 +1331,19 @@ export const itemDescriptionTranslations: Record<string, string> = {
   'Paste Order ID (ORD-...) or Reservation ID (RES-...)': 'የትዕዛዝ (ORD-...) ወይም የቦታ ማስያዣ (RES-...) መለያ ያስገቡ',
   'Paste your Order ID or Table Reservation ID below to check status right away.': 'የትዕዛዝ ወይም የጠረጴዛ ማስያዣ መለያዎን ከታች በማስገባት ሁኔታውን ወዲያውኑ ያረጋግጡ።',
   'No matching order or reservation found for': 'የተዛመደ ትዕዛዝ ወይም ቦታ ማስያዝ አልተገኘም ለ፦',
+  'Verify Phone Number': 'ስልክ ቁጥርዎን ያረጋግጡ',
+  'Verify your phone to proceed to payment': 'ከመክፈልዎ በፊት ስልክዎን ያረጋግጡ',
+  'A 6-digit SMS verification code was sent to:': 'ባለ 6-አሃዝ የማረጋገጫ ኮድ (OTP) ወደሚከተለው ስልክ ቁጥር ተልኳል፦',
+  'Verify & Continue to Payment': 'አረጋግጥና ወደ ክፍያ ቀጥል',
+  'Sending verification code...': 'የማረጋገጫ ኮድ በመላክ ላይ...',
+  'Phone number verified successfully!': 'ስልክ ቁጥርዎ በተሳካ ሁኔታ ተረጋግጧል!',
+  'Please enter the 6-digit verification code.': 'እባክዎ ባለ 6-አሃዝ የማረጋገጫ ኮድ ያስገቡ።',
+  'Invalid or expired verification code. Please check your SMS and try again.': 'የማረጋገጫ ኮዱ ትክክል አይደለም ወይም ጊዜው አልፎበታል። እባክዎ እንደገና ይሞክሩ።',
+  'A new 6-digit verification code has been sent via SMS.': 'አዲስ ባለ 6-አሃዝ የማረጋገጫ ኮድ በ SMS ተልኳል።',
+  'Failed to resend code. Please try again.': 'ኮዱን እንደገና መላክ አልተቻለም። እባክዎ በድጋሚ ይሞክሩ።',
+  "Didn't receive code? Resend OTP": 'ኮዱ አልደረሰዎትም? በድጋሚ ላክ',
+  'Resend code in': 'ኮዱን እንደገና ለመላክ',
+  'Use Code': 'ኮዱን ተጠቀም',
 };
 
 /**
