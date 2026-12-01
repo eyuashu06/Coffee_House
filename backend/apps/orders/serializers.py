@@ -24,10 +24,12 @@ class RestaurantSettingsSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # Reflect actual effective operating status to clients
+        # Reflect actual effective operating status and normalized hours to clients
         data['is_open'] = instance.is_currently_open
         data['manual_is_open'] = instance.is_open
         data['is_currently_open'] = instance.is_currently_open
+        data['opening_hours'] = instance.effective_opening_hours
+        data['opening_hours_am'] = instance.opening_hours_am
         return data
 
 

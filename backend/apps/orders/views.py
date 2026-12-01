@@ -59,7 +59,7 @@ class OrderViewSet(viewsets.ModelViewSet):
         if not venue.is_currently_open:
             return Response(
                 {'error': 'We are closed right now and are not accepting orders. '
-                          'Our opening hours are ' + venue.opening_hours},
+                          'Our opening hours are ' + venue.effective_opening_hours},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
 
@@ -371,7 +371,7 @@ class OrderViewSet(viewsets.ModelViewSet):
         if not venue.is_currently_open:
             return Response(
                 {'error': 'We are closed right now and are not accepting orders. '
-                          'Our opening hours are ' + venue.opening_hours},
+                          'Our opening hours are ' + venue.effective_opening_hours},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
 

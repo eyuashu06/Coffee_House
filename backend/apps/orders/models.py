@@ -10,6 +10,71 @@ def _order_status_model():
     from apps.orders.models import OrderStatusHistory
     return OrderStatusHistory
 
+DEFAULT_OPENING_HOURS = (
+    'Mon - Thu: 7:00 AM – 9:00 PM, Fri - Sat: 7:00 AM – 10:00 PM, Sun: 8:00 AM – 9:00 PM'
+)
+
+
+def _format_ethiopian_time_am(hour24, minute):
+    """Format 24-hour time into Ethiopian Local Time in Amharic."""
+    eth_hour = ((hour24 - 6 + 12) % 12) or 12
+    minute_str = f"{minute:02d}"
+    if 6 <= hour24 < 12:
+        period = 'ከጠዋቱ'
+    elif 12 <= hour24 < 18:
+        period = 'ከሰዓት'
+    elif 18 <= hour24 < 24:
+        period = 'ከምሽቱ'
+    else:
+        period = 'ከሌሊቱ'
+    return f"{period} {eth_hour}:{minute_str}"
+
+
+def format_opening_hours_am(raw_hours):
+    """Convert standard English opening-hours string into Amharic Ethiopian Local Time."""
+    import re
+
+    text = (raw_hours or '').strip()
+    if not text or text.replace('-', '–') == '7:00 AM – 11:00 PM':
+        text = DEFAULT_OPENING_HOURS
+
+    def _replace_ampm(match):
+        hour = int(match.group(1))
+        minute = int(match.group(2))
+        ampm = match.group(3).upper()
+        if ampm == 'PM' and hour != 12:
+            hour += 12
+        elif ampm == 'AM' and hour == 12:
+            hour = 0
+        return _format_ethiopian_time_am(hour, minute)
+
+    text = re.sub(r'\b(\d{1,2}):(\d{2})\s*(AM|PM)\b', _replace_ampm, text, flags=re.IGNORECASE)
+
+    day_replacements = [
+        (r'\bMon\s*[-–]\s*Thu\b', 'ሰኞ – ሐሙስ'),
+        (r'\bFri\s*[-–]\s*Sat\b', 'ዓርብ – ቅዳሜ'),
+        (r'\bMon\s*[-–]\s*Sun\b', 'ሰኞ – እሁድ'),
+        (r'\bMonday\b', 'ሰኞ'),
+        (r'\bTuesday\b', 'ማክሰኞ'),
+        (r'\bWednesday\b', 'ረቡዕ'),
+        (r'\bThursday\b', 'ሐሙስ'),
+        (r'\bFriday\b', 'ዓርብ'),
+        (r'\bSaturday\b', 'ቅዳሜ'),
+        (r'\bSunday\b', 'እሁድ'),
+        (r'\bMon\b', 'ሰኞ'),
+        (r'\bTue\b', 'ማክሰኞ'),
+        (r'\bWed\b', 'ረቡዕ'),
+        (r'\bThu\b', 'ሐሙስ'),
+        (r'\bFri\b', 'ዓርብ'),
+        (r'\bSat\b', 'ቅዳሜ'),
+        (r'\bSun\b', 'እሁድ'),
+    ]
+    for pattern, repl in day_replacements:
+        text = re.sub(pattern, repl, text, flags=re.IGNORECASE)
+    text = text.replace(', ', '፣ ')
+    return text
+
+
 class RestaurantSettings(models.Model):
     is_open = models.BooleanField(default=True, help_text='Master toggle to accept new orders')
     auto_schedule = models.BooleanField(
@@ -18,7 +83,7 @@ class RestaurantSettings(models.Model):
     )
     opening_hours = models.CharField(
         max_length=200,
-        default='Mon - Thu: 7:00 AM - 9:00 PM, Fri - Sat: 7:00 AM - 10:00 PM, Sun: 8:00 AM - 9:00 PM'
+        default=DEFAULT_OPENING_HOURS
     )
     default_prep_minutes = models.PositiveIntegerField(default=20)
     contact_phone = models.CharField(max_length=20, default='+251911234567', validators=[validate_ethiopian_phone])
@@ -76,6 +141,17 @@ class RestaurantSettings(models.Model):
             close_time = datetime.time(21, 0)
 
         return open_time <= current_time < close_time
+
+    @property
+    def effective_opening_hours(self):
+        raw = (self.opening_hours or '').strip()
+        if not raw or raw.replace('-', '–') == '7:00 AM – 11:00 PM':
+            return DEFAULT_OPENING_HOURS
+        return raw
+
+    @property
+    def opening_hours_am(self):
+        return format_opening_hours_am(self.effective_opening_hours)
 
     @property
     def is_currently_open(self):

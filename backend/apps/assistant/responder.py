@@ -129,11 +129,14 @@ def _about():
 
 
 def _hours(venue):
-    en = (f"Our opening hours are {venue.opening_hours}. "
-          f"{'We are open right now.' if venue.is_open else 'We are currently closed.'} "
+    hours_en = venue.effective_opening_hours
+    hours_am = venue.opening_hours_am
+    is_open = venue.is_currently_open
+    en = (f"Our opening hours are {hours_en}. "
+          f"{'We are open right now.' if is_open else 'We are currently closed.'} "
           "Orders are accepted while the store is open.")
-    am = (f"የመክፈቻ ሰዓታችን {venue.opening_hours} ነው። "
-          f"{'አሁን ክፍት ነን።' if venue.is_open else 'አሁን ዝግ ነን።'} "
+    am = (f"የመክፈቻ ሰዓታችን {hours_am} ነው። "
+          f"{'አሁን ክፍት ነን።' if is_open else 'አሁን ዝግ ነን።'} "
           "በመክፈቻ ሰዓታት ውስጥ ትዕዛዝ እንቀበላለን።")
     return bilingual(en, am), []
 
@@ -252,19 +255,21 @@ def _availability(category_slug, items):
 
 
 def _order_help(venue):
+    hours_en = venue.effective_opening_hours
+    hours_am = venue.opening_hours_am
     en = (f"How to order:\n"
           f"1. Add what you want from the menu to your cart.\n"
           f"2. At checkout give your name and phone number - no account needed.\n"
           f"3. Press 'Pay with Chapa' and complete payment, or choose Cash on Delivery.\n"
           f"4. Keep the order code we give you to track it, or ask me to check it.\n"
           f"Delivery and pickup are both available while we are open "
-          f"({venue.opening_hours}).")
+          f"({hours_en}).")
     am = (f"እንዴት ማዘዝ እንደሚቻል፦\n"
           f"1. ከሜኑአችን የሚፈልጉትን መርጠው ወደ ግዢ ቅርጫት ያስገቡ።\n"
           f"2. ሲያዙ ስምዎንና ስልክ ቁጥርዎን ይስጡ - መለያ መክፈት አያስፈልግም።\n"
           f"3. 'በ Chapa ክፈል' የሚለውን በመጫን ክፍያ ይፈጽሙ ወይም ሲረከቡ መክፈልን ይምረጡ።\n"
           f"4. ትዕዛዝዎን ለመከታተል የሚሰጥዎትን የትዕዛዝ ኮድ ያስቀምጡ ወይም እንድመረምርልዎ ይጠይቁኝ።\n"
-          f"ማድረስ እና በመደብር መረከብ በመክፈቻ ሰዓታት ({venue.opening_hours}) ይገኛሉ።")
+          f"ማድረስ እና በመደብር መረከብ በመክፈቻ ሰዓታት ({hours_am}) ይገኛሉ።")
     return bilingual(en, am), []
 
 

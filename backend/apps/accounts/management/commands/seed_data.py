@@ -62,7 +62,7 @@ class Command(BaseCommand):
         # ─────────────────────────────────────────────
         settings, _ = RestaurantSettings.objects.get_or_create(id=1)
         settings.is_open = True
-        settings.opening_hours = '7:00 AM – 11:00 PM'
+        settings.opening_hours = 'Mon - Thu: 7:00 AM – 9:00 PM, Fri - Sat: 7:00 AM – 10:00 PM, Sun: 8:00 AM – 9:00 PM'
         settings.default_prep_minutes = 20
         settings.contact_phone = '+251911223344'
         settings.contact_email = 'support@artisanalreserve.com'
