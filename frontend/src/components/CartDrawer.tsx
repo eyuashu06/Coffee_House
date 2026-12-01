@@ -10,7 +10,7 @@ import PaymentModal from './PaymentModal';
 import PhoneVerificationModal from './PhoneVerificationModal';
 import CopyCodeButton from './CopyCodeButton';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
-import { isWithinEthiopianOperatingHours } from '../utils/ethiopianTime';
+import { formatOpeningHoursDisplay, isWithinEthiopianOperatingHours } from '../utils/ethiopianTime';
 
 export type OrderType = 'DELIVERY' | 'PICKUP' | 'DINE_IN';
 
@@ -143,6 +143,7 @@ export default function CartDrawer({
   const [tableNumber, setTableNumber] = useState('');
   const [isClosedStore, setIsClosedStore] = useState(false);
   const [openingHours, setOpeningHours] = useState('');
+  const [openingHoursAm, setOpeningHoursAm] = useState('');
 
   // Payment Modal State
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -209,6 +210,7 @@ export default function CartDrawer({
             : (venue.is_open !== false);
           setIsClosedStore(!storeAvailable || !openByHours);
           setOpeningHours(venue.opening_hours || '');
+          setOpeningHoursAm(venue.opening_hours_am || '');
         } else {
           setIsClosedStore(!isWithinEthiopianOperatingHours());
         }
@@ -429,15 +431,21 @@ export default function CartDrawer({
 
           {/* Closed-store notice: at the top of the drawer so the customer sees why
               checkout is blocked the moment the cart opens, not after scrolling. */}
-          {isClosedStore && (
-            <div className="px-5 py-3 bg-red-950/80 border-b border-red-500/40 text-red-200 text-xs leading-relaxed flex items-start gap-2">
-              <i className="ph ph-clock text-sm mt-0.5 shrink-0"></i>
-              <p>
-                {t('We are closed right now and are not accepting orders.')}
-                {openingHours ? ` ${t('Our opening hours:')} ${openingHours}` : ''}
-              </p>
-            </div>
-          )}
+          {isClosedStore && (() => {
+            const displayHours =
+              language === 'am' && openingHoursAm
+                ? openingHoursAm
+                : formatOpeningHoursDisplay(openingHours, language);
+            return (
+              <div className="px-5 py-3 bg-red-950/80 border-b border-red-500/40 text-red-200 text-xs leading-relaxed flex items-start gap-2">
+                <i className="ph ph-clock text-sm mt-0.5 shrink-0"></i>
+                <p>
+                  {t('We are closed right now and are not accepting orders.')}
+                  {displayHours ? ` ${t('Our opening hours:')} ${displayHours}` : ''}
+                </p>
+              </div>
+            );
+          })()}
 
           {/* Content Body */}
           <div className="flex-1 p-5 overflow-y-auto overscroll-contain space-y-4">

@@ -1,7 +1,7 @@
 // Service Worker for Artisanal Reserve Coffee PWA
 //
 // Bump this whenever a deploy changes the app.
-const CACHE_NAME = 'artisanal-coffee-cache-v7';
+const CACHE_NAME = 'artisanal-coffee-cache-v8';
 const ASSETS_TO_CACHE = [
   '/',
   '/manifest.json',

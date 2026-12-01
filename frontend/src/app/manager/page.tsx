@@ -10,7 +10,7 @@ import LanguageToggle from '../../components/LanguageToggle';
 import ProfileDropdown from '../../components/ProfileDropdown';
 import { apiFetch } from '../../lib/api';
 import { useLanguage } from '../../context/LanguageContext';
-import { formatEthiopianTime } from '../../utils/ethiopianTime';
+import { formatEthiopianTime, formatOpeningHoursDisplay } from '../../utils/ethiopianTime';
 import { formatOrderType } from '../../utils/translations';
 
 import EthiopianPhoneInput from '../../components/EthiopianPhoneInput';
@@ -504,7 +504,7 @@ export default function ManagerDashboard() {
     city: 'Addis Ababa',
     phone: '',
     email: '',
-    opening_hours: '1:00 – 3:00',
+    opening_hours: '7:00 AM – 9:00 PM',
     is_primary: false,
     is_active: true,
   });
@@ -1260,7 +1260,7 @@ export default function ManagerDashboard() {
       city: 'Addis Ababa',
       phone: brandForm.primary_phone || '+251 11 555 0148',
       email: brandForm.contact_email || 'selam@bunahub.et',
-      opening_hours: brandForm.opening_hours || '1:00 – 3:00',
+      opening_hours: brandForm.opening_hours || '7:00 AM – 9:00 PM',
       is_primary: cafeLocations.length === 0,
       is_active: true,
     });
@@ -1275,7 +1275,7 @@ export default function ManagerDashboard() {
       city: loc.city,
       phone: loc.phone || '',
       email: loc.email || '',
-      opening_hours: loc.opening_hours || '1:00 – 3:00',
+      opening_hours: loc.opening_hours || '7:00 AM – 9:00 PM',
       is_primary: loc.is_primary,
       is_active: loc.is_active,
     });
@@ -4116,7 +4116,7 @@ export default function ManagerDashboard() {
                         type="text"
                         value={brandForm.opening_hours}
                         onChange={(e) => setBrandForm({ ...brandForm, opening_hours: e.target.value })}
-                        placeholder="1:00 – 3:00"
+                        placeholder="7:00 AM – 9:00 PM"
                         className="w-full h-11 px-4 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[14px] font-mono focus:border-[var(--accent)] focus:outline-none"
                       />
                     </div>
@@ -4128,7 +4128,7 @@ export default function ManagerDashboard() {
                         type="text"
                         value={brandForm.ceremony_time}
                         onChange={(e) => setBrandForm({ ...brandForm, ceremony_time: e.target.value })}
-                        placeholder="9:00 (ከቀኑ 9:00)"
+                        placeholder="3:00 PM"
                         className="w-full h-11 px-4 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[14px] focus:border-[var(--accent)] focus:outline-none"
                       />
                     </div>
@@ -4238,7 +4238,7 @@ export default function ManagerDashboard() {
                         </div>
                         <div className="flex items-center gap-2">
                           <i className="ph ph-clock text-[var(--accent)] text-[16px] shrink-0"></i>
-                          <span className="font-mono">{loc.opening_hours || '1:00 – 3:00'}</span>
+                          <span className="font-mono">{formatOpeningHoursDisplay(loc.opening_hours || '7:00 AM – 9:00 PM', language)}</span>
                         </div>
                         {loc.phone && (
                           <div className="flex items-center gap-2">
@@ -5079,7 +5079,7 @@ export default function ManagerDashboard() {
                     type="text"
                     value={locationForm.opening_hours}
                     onChange={(e) => setLocationForm({ ...locationForm, opening_hours: e.target.value })}
-                    placeholder="1:00 – 3:00"
+                    placeholder="7:00 AM – 9:00 PM"
                     className="w-full h-11 px-4 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[14px] font-mono focus:border-[var(--accent)] focus:outline-none"
                   />
                 </div>

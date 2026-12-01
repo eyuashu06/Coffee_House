@@ -17,7 +17,12 @@ import { apiFetch } from '../lib/api';
 import { useCart, readLocalCart, saveLocalCart, clearLocalCart } from '../lib/cart';
 import Link from 'next/link';
 import EthiopianPhoneInput from '../components/EthiopianPhoneInput';
-import { formatEthiopianTime, isWithinEthiopianOperatingHours } from '../utils/ethiopianTime';
+import {
+    formatEthiopianTime,
+    formatOpeningHoursDisplay,
+    formatCeremonyTimeDisplay,
+    isWithinEthiopianOperatingHours,
+} from '../utils/ethiopianTime';
 import { useCafe, DEFAULT_HERO_SLIDES, DEFAULT_DINING_SLIDES } from '../context/CafeContext';
 import ProfileDropdown from '../components/ProfileDropdown';
 import NotificationsDropdown from '../components/NotificationsDropdown';
@@ -876,9 +881,7 @@ export default function Home() {
                                 <span>{isOpenNow ? t('Open today') : (language === 'am' ? 'በአሁኑ ሰዓት ዝግ ነው' : 'Closed right now')}</span>
                                 <span>·</span>
                                 <span className="font-mono">
-                                    {language === 'am'
-                                        ? `ከጠዋቱ ${primaryLocation?.opening_hours || cafeSettings.opening_hours || '1:00 – 3:00'}`
-                                        : (primaryLocation?.opening_hours || cafeSettings.opening_hours || '1:00 – 3:00')}
+                                    {formatOpeningHoursDisplay(primaryLocation?.opening_hours || cafeSettings.opening_hours, language)}
                                 </span>
                                 <span>·</span>
                                 <span className="truncate max-w-[200px]">{primaryLocation ? `${t(primaryLocation.name)}, ${t(primaryLocation.city)}` : `${t('Piassa')}, ${t('Addis Ababa')}`}</span>
@@ -1355,24 +1358,26 @@ export default function Home() {
                                             <span>·</span>
                                             <span>
                                                 {isOpenNow
-                                                    ? (language === 'am' ? 'ኩሽና እስከ ማታ 3:00 (አርብ/ቅዳሜ 4:00)' : 'kitchen till 3:00 night (Fri/Sat 4:00)')
-                                                    : (language === 'am' ? 'ጧት 1:00 ይከፈታል' : 'opens at 1:00 morning')}
+                                                    ? (language === 'am' ? 'ኩሽና እስከ ማታ 3:00 (አርብ/ቅዳሜ 4:00)' : 'kitchen till 9:00 PM (Fri/Sat 10:00 PM)')
+                                                    : (language === 'am' ? 'ጧት 1:00 ይከፈታል' : 'opens at 7:00 AM')}
                                             </span>
                                         </div>
                                         <div className="flex items-baseline justify-between mt-6">
                                             <h3 className="font-display text-[26px] leading-tight">{t('Hours')}</h3>
-                                            <span className="text-[12px] font-medium text-[var(--gold)]">{t('Ethiopian local time')}</span>
+                                            <span className="text-[12px] font-medium text-[var(--gold)]">
+                                                {language === 'am' ? 'የኢትዮጵያ ሰዓት አቆጣጠር' : 'Standard time (EAT)'}
+                                            </span>
                                         </div>
                                         <dl className="mt-4 space-y-2.5 text-[15px]" suppressHydrationWarning>
-                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Mon – Thu')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 3:00' : '1:00 – 3:00'}</dd></div>
-                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Friday')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 4:00' : '1:00 – 4:00'}</dd></div>
-                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Saturday')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 2:00 – ከምሽቱ 4:00' : '2:00 – 4:00'}</dd></div>
-                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Sunday')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 2:00 – ከምሽቱ 3:00' : '2:00 – 3:00'}</dd></div>
+                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Mon – Thu')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 3:00' : '7:00 AM – 9:00 PM'}</dd></div>
+                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Friday')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 4:00' : '7:00 AM – 10:00 PM'}</dd></div>
+                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Saturday')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 4:00' : '7:00 AM – 10:00 PM'}</dd></div>
+                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Sunday')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 2:00 – ከምሽቱ 3:00' : '8:00 AM – 9:00 PM'}</dd></div>
                                         </dl>
                                         <p className="mt-5 text-[14px] italic text-[var(--muted)]" suppressHydrationWarning>
                                             {language === 'am'
-                                                ? `ባህላዊ የቡና ሥነ-ሥርዓት በየቀኑ ${cafeSettings.ceremony_time || 'ከቀኑ 9:00'} — ቦታ ማስያዝ አያስፈልግም።`
-                                                : `Full ceremony every afternoon from ${cafeSettings.ceremony_time || '9:00'} — no booking needed.`}
+                                                ? `ባህላዊ የቡና ሥነ-ሥርዓት በየቀኑ ${formatCeremonyTimeDisplay(cafeSettings.ceremony_time, 'am')} — ቦታ ማስያዝ አያስፈልግም።`
+                                                : `Full ceremony every afternoon from ${formatCeremonyTimeDisplay(cafeSettings.ceremony_time, 'en')} — no booking needed.`}
                                         </p>
                                         <div className="mt-8 pt-7 border-t border-[var(--border)] space-y-4">
                                             <div>
@@ -1606,12 +1611,14 @@ export default function Home() {
                             </div>
                             <div>
                                 <h3 className="font-display text-[20px]">{t('Hours')}</h3>
-                                <p className="text-[12px] text-[var(--gold)] mt-1">{t('Ethiopian local time')}</p>
+                                <p className="text-[12px] text-[var(--gold)] mt-1">
+                                    {language === 'am' ? 'የኢትዮጵያ ሰዓት አቆጣጠር' : 'Standard time (EAT)'}
+                                </p>
                                 <ul className="mt-3 space-y-2 text-[15px] text-[var(--muted)]" suppressHydrationWarning>
-                                    <li className="flex justify-between gap-4"><span>{t('Mon – Thu')}</span><span className="text-[var(--text)] font-mono">{language === 'am' ? '1:00 – 3:00' : '1:00 – 3:00'}</span></li>
-                                    <li className="flex justify-between gap-4"><span>{t('Fri')}</span><span className="text-[var(--text)] font-mono">{language === 'am' ? '1:00 – 4:00' : '1:00 – 4:00'}</span></li>
-                                    <li className="flex justify-between gap-4"><span>{t('Sat')}</span><span className="text-[var(--text)] font-mono">{language === 'am' ? '2:00 – 4:00' : '2:00 – 4:00'}</span></li>
-                                    <li className="flex justify-between gap-4"><span>{t('Sun')}</span><span className="text-[var(--text)] font-mono">{language === 'am' ? '2:00 – 3:00' : '2:00 – 3:00'}</span></li>
+                                    <li className="flex justify-between gap-4"><span>{t('Mon – Thu')}</span><span className="text-[var(--text)] font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 3:00' : '7:00 AM – 9:00 PM'}</span></li>
+                                    <li className="flex justify-between gap-4"><span>{t('Fri')}</span><span className="text-[var(--text)] font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 4:00' : '7:00 AM – 10:00 PM'}</span></li>
+                                    <li className="flex justify-between gap-4"><span>{t('Sat')}</span><span className="text-[var(--text)] font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 4:00' : '7:00 AM – 10:00 PM'}</span></li>
+                                    <li className="flex justify-between gap-4"><span>{t('Sun')}</span><span className="text-[var(--text)] font-mono">{language === 'am' ? 'ከጠዋቱ 2:00 – ከምሽቱ 3:00' : '8:00 AM – 9:00 PM'}</span></li>
                                 </ul>
                             </div>
                             <div>
