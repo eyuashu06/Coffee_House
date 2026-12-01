@@ -27,7 +27,39 @@ def main():
             "available on your PYTHONPATH environment variable? Did you "
             "forget to activate a virtual environment?"
         ) from exc
-    execute_from_command_line(sys.argv)
+
+    # Retry transient SSL/connection wakeup drops (e.g. Neon serverless compute cold start) on migrate.
+    is_migrate = len(sys.argv) > 1 and sys.argv[1] in ('migrate', 'showmigrations')
+    if not is_migrate:
+        execute_from_command_line(sys.argv)
+        return
+
+    import time
+    from django.db import connections
+    from django.db.utils import OperationalError
+
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
+        try:
+            execute_from_command_line(sys.argv)
+            return
+        except OperationalError as exc:
+            err_msg = str(exc).lower()
+            is_transient_ssl = any(
+                token in err_msg
+                for token in ('ssl syscall', 'eof detected', 'server closed the connection', 'timeout expired')
+            )
+            if is_transient_ssl and attempt < max_attempts:
+                connections.close_all()
+                wait_s = attempt * 2
+                print(
+                    f"[manage.py] Transient database connection drop ({exc}). "
+                    f"Retrying in {wait_s}s (attempt {attempt + 1}/{max_attempts})...",
+                    file=sys.stderr,
+                )
+                time.sleep(wait_s)
+                continue
+            raise
 
 if __name__ == '__main__':
     main()

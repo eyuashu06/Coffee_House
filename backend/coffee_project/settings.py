@@ -243,11 +243,27 @@ else:
         _parsed = urlparse(DATABASE_URL)
         _is_postgres = _parsed.scheme in ('postgres', 'postgresql')
         if _is_postgres:
+            import sys as _sys
             _db_name = _parsed.path.lstrip('/')
             if '?' in _db_name:
                 _db_name = _db_name.split('?')[0]
-            _ssl_mode = 'require' if (_parsed.hostname and _parsed.hostname not in ('localhost', '127.0.0.1')) else None
-            _options = {}
+            _pg_host = _parsed.hostname or ''
+            # Neon's PgBouncer (-pooler) drops DDL / advisory-lock sessions during
+            # migrations with "SSL SYSCALL error: EOF detected". Use Neon's direct
+            # endpoint for schema migrations when targeting a neon.tech pooler.
+            _is_migration_cmd = len(_sys.argv) > 1 and _sys.argv[1] in ('migrate', 'makemigrations', 'showmigrations')
+            if _is_migration_cmd and _pg_host.endswith('.neon.tech') and '-pooler.' in _pg_host:
+                _pg_host = _pg_host.replace('-pooler.', '.', 1)
+
+            _is_remote_pg = bool(_pg_host and _pg_host not in ('localhost', '127.0.0.1'))
+            _ssl_mode = 'require' if _is_remote_pg else None
+            _options = {
+                'connect_timeout': 15,
+                'keepalives': 1,
+                'keepalives_idle': 30,
+                'keepalives_interval': 10,
+                'keepalives_count': 5,
+            }
             if _ssl_mode:
                 _options['sslmode'] = _ssl_mode
 
@@ -257,10 +273,10 @@ else:
                     'NAME': _db_name,
                     'USER': unquote(_parsed.username or ''),
                     'PASSWORD': unquote(_parsed.password or ''),
-                    'HOST': _parsed.hostname or '',
+                    'HOST': _pg_host,
                     'PORT': str(_parsed.port or 5432),
                     'CONN_MAX_AGE': 0,
-                    'DISABLE_SERVER_SIDE_CURSORS': '-pooler' in (_parsed.hostname or ''),
+                    'DISABLE_SERVER_SIDE_CURSORS': '-pooler' in _pg_host,
                     'OPTIONS': _options,
                 }
             }
