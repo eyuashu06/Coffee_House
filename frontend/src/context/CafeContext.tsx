@@ -139,8 +139,8 @@ const DEFAULT_SETTINGS: CafeSettings = {
   description: 'An Ethiopian coffee house in Piassa — ceremony buna, slow teas, and a kitchen that stays open late.',
   primary_phone: '+251 11 555 0148',
   contact_email: 'selam@bunahub.et',
-  opening_hours: '1:00 – 3:00',
-  ceremony_time: '9:00 (ከቀኑ 9:00)',
+  opening_hours: '7:00 AM – 9:00 PM',
+  ceremony_time: '3:00 PM',
 };
 
 const DEFAULT_LOCATION: CafeLocation = {
@@ -150,7 +150,7 @@ const DEFAULT_LOCATION: CafeLocation = {
   city: 'Addis Ababa',
   phone: '+251 11 555 0148',
   email: 'selam@bunahub.et',
-  opening_hours: '1:00 – 3:00',
+  opening_hours: '7:00 AM – 9:00 PM',
   is_primary: true,
   is_active: true,
   display_order: 1,

@@ -90,3 +90,157 @@ export function isWithinEthiopianOperatingHours(date: Date = new Date()): boolea
     return mins >= 7 * 60 && mins < 21 * 60;
   }
 }
+
+/**
+ * Format 24-hour clock into standard 12-hour English AM/PM string (e.g. 7:00 AM, 9:00 PM).
+ */
+export function formatStandardTime(hour24: number, minute: number): string {
+  const period = hour24 >= 12 ? 'PM' : 'AM';
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  const minuteStr = minute < 10 ? `0${minute}` : String(minute);
+  return `${hour12}:${minuteStr} ${period}`;
+}
+
+/**
+ * Convert an Ethiopian daytime opening hour (1..5 -> 7 AM..11 AM, 12 -> 6 AM) to 24-hour clock.
+ */
+function ethiopianOpenTo24Hour(ethHour: number): number {
+  if (ethHour === 12) return 6;
+  if (ethHour >= 1 && ethHour <= 5) return ethHour + 6;
+  return ethHour + 6;
+}
+
+/**
+ * Convert an Ethiopian closing hour (1..5 night -> 7 PM..11 PM, 12 dusk -> 6 PM, 7..11 afternoon -> 1 PM..5 PM) to 24-hour clock.
+ */
+function ethiopianCloseTo24Hour(ethHour: number, isAfternoon = false): number {
+  if (isAfternoon && ethHour >= 7 && ethHour <= 11) return ethHour + 6;
+  if (ethHour === 12) return 18;
+  if (ethHour >= 1 && ethHour <= 5) return ethHour + 18;
+  if (ethHour >= 7 && ethHour <= 11) return ethHour + 6;
+  if (ethHour === 6) return 12;
+  return ethHour;
+}
+
+/**
+ * Format cafe opening hours consistently for the selected language:
+ * - English (`en`): Standard time (e.g. "7:00 AM – 9:00 PM")
+ * - Amharic (`am`): Ethiopian local time (e.g. "ከጠዋቱ 1:00 – ከምሽቱ 3:00")
+ */
+export function formatOpeningHoursDisplay(
+  rawHours: string | null | undefined,
+  language: 'en' | 'am' = 'en'
+): string {
+  let text = (rawHours || '').trim();
+  if (!text) {
+    return language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 3:00' : '7:00 AM – 9:00 PM';
+  }
+
+  // Normalize stale legacy seeded schedule "7:00 AM – 11:00 PM" -> "7:00 AM – 9:00 PM"
+  if (/^7:00\s*AM\s*[-–]\s*11:00\s*PM$/i.test(text)) {
+    text = '7:00 AM – 9:00 PM';
+  }
+
+  const hasAmPm = /\b(AM|PM)\b/i.test(text);
+
+  if (hasAmPm) {
+    if (language === 'en') {
+      return text.replace(/\s*[-–]\s*/g, (m) => (m.includes('–') || m.includes(' - ') ? ' – ' : '-'))
+        .replace(/Mon\s*–\s*Thu/gi, 'Mon – Thu')
+        .replace(/Fri\s*–\s*Sat/gi, 'Fri – Sat');
+    }
+
+    // Convert standard AM/PM times and day names to Amharic Ethiopian time
+    let am = text.replace(/\b(\d{1,2}):(\d{2})\s*(AM|PM)\b/gi, (_, hStr, mStr, ap) => {
+      let hour = parseInt(hStr, 10);
+      const minute = parseInt(mStr, 10);
+      const period = ap.toUpperCase();
+      if (period === 'PM' && hour !== 12) hour += 12;
+      if (period === 'AM' && hour === 12) hour = 0;
+      return convertToEthiopianTime(hour, minute).formattedAm;
+    });
+
+    const dayReplacements: [RegExp, string][] = [
+      [/\bMon\s*[-–]\s*Thu\b/gi, 'ሰኞ – ሐሙስ'],
+      [/\bFri\s*[-–]\s*Sat\b/gi, 'ዓርብ – ቅዳሜ'],
+      [/\bMon\s*[-–]\s*Sun\b/gi, 'ሰኞ – እሁድ'],
+      [/\bMonday\b/gi, 'ሰኞ'],
+      [/\bTuesday\b/gi, 'ማክሰኞ'],
+      [/\bWednesday\b/gi, 'ረቡዕ'],
+      [/\bThursday\b/gi, 'ሐሙስ'],
+      [/\bFriday\b/gi, 'ዓርብ'],
+      [/\bSaturday\b/gi, 'ቅዳሜ'],
+      [/\bSunday\b/gi, 'እሁድ'],
+      [/\bMon\b/gi, 'ሰኞ'],
+      [/\bTue\b/gi, 'ማክሰኞ'],
+      [/\bWed\b/gi, 'ረቡዕ'],
+      [/\bThu\b/gi, 'ሐሙስ'],
+      [/\bFri\b/gi, 'ዓርብ'],
+      [/\bSat\b/gi, 'ቅዳሜ'],
+      [/\bSun\b/gi, 'እሁድ'],
+    ];
+    for (const [pattern, repl] of dayReplacements) {
+      am = am.replace(pattern, repl);
+    }
+    return am.replace(/,\s*/g, '፣ ');
+  }
+
+  // Handle Ethiopian range format without AM/PM (e.g. "1:00 – 3:00", "2:00 – 4:00", "ከጠዋቱ 1:00 – ከምሽቱ 3:00")
+  const rangeMatch = text.match(/(\d{1,2}):(\d{2})\s*[-–]\s*(?:ከ[^\d]*\s*)?(\d{1,2}):(\d{2})/);
+  if (rangeMatch) {
+    const openEthH = parseInt(rangeMatch[1], 10);
+    const openM = parseInt(rangeMatch[2], 10);
+    const closeEthH = parseInt(rangeMatch[3], 10);
+    const closeM = parseInt(rangeMatch[4], 10);
+
+    const open24 = ethiopianOpenTo24Hour(openEthH);
+    const close24 = ethiopianCloseTo24Hour(closeEthH, text.includes('ከሰዓት') || text.includes('ከቀኑ'));
+
+    if (language === 'en') {
+      return `${formatStandardTime(open24, openM)} – ${formatStandardTime(close24, closeM)}`;
+    }
+    return `${convertToEthiopianTime(open24, openM).formattedAm} – ${convertToEthiopianTime(close24, closeM).formattedAm}`;
+  }
+
+  return text;
+}
+
+/**
+ * Format afternoon coffee ceremony time cleanly in Standard (EN) or Ethiopian (AM) format.
+ */
+export function formatCeremonyTimeDisplay(
+  rawCeremony: string | null | undefined,
+  language: 'en' | 'am' = 'en'
+): string {
+  const text = (rawCeremony || '').trim();
+  if (!text) {
+    return language === 'am' ? 'ከቀኑ 9:00' : '3:00 PM';
+  }
+
+  const ampmMatch = text.match(/\b(\d{1,2}):(\d{2})\s*(AM|PM)\b/i);
+  if (ampmMatch) {
+    let hour = parseInt(ampmMatch[1], 10);
+    const minute = parseInt(ampmMatch[2], 10);
+    const period = ampmMatch[3].toUpperCase();
+    if (period === 'PM' && hour !== 12) hour += 12;
+    if (period === 'AM' && hour === 12) hour = 0;
+    if (language === 'en') return formatStandardTime(hour, minute);
+    const eth = convertToEthiopianTime(hour, minute);
+    return hour >= 12 && hour < 18 ? `ከቀኑ ${eth.ethHour}:${eth.minuteStr}` : eth.formattedAm;
+  }
+
+  const numMatch = text.match(/(\d{1,2}):(\d{2})/);
+  if (numMatch) {
+    const ethH = parseInt(numMatch[1], 10);
+    const minute = parseInt(numMatch[2], 10);
+    // Ceremony is afternoon (6..11 Ethiopian -> 12..17 / 12 PM..5 PM)
+    const hour24 = ethH === 12 ? 18 : ethH >= 6 ? ethH + 6 : ethH + 12;
+    if (language === 'en') {
+      return formatStandardTime(hour24, minute);
+    }
+    const minStr = minute < 10 ? `0${minute}` : String(minute);
+    return `ከቀኑ ${ethH}:${minStr}`;
+  }
+
+  return text;
+}

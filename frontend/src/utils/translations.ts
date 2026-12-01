@@ -744,6 +744,7 @@ export const translations: Record<string, string> = {
   'Buna tetu — come, drink coffee': 'ቡና ጠጡ — ኑ፣ ቡና ጠጡ',
   // ── Ethiopian Local Time & Phone ──────────────────────────────────────────
   'Ethiopian local time': 'የኢትዮጵያ ሰዓት አቆጣጠር',
+  'Standard time (EAT)': 'መደበኛ የሰዓት አቆጣጠር',
   'Ethiopian time:': 'የኢትዮጵያ ሰዓት፦',
   'Ethiopian phone number': 'የኢትዮጵያ ስልክ ቁጥር',
 
