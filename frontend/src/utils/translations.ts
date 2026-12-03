@@ -1345,6 +1345,22 @@ export const itemDescriptionTranslations: Record<string, string> = {
   "Didn't receive code? Resend OTP": 'ኮዱ አልደረሰዎትም? በድጋሚ ላክ',
   'Resend code in': 'ኮዱን እንደገና ለመላክ',
   'Use Code': 'ኮዱን ተጠቀም',
+  'Reservations can only be booked up to 28 days in advance.': 'ቦታ ማስያዝ የሚቻለው እስከ 28 ቀናት ድረስ ብቻ ነው።',
+  'Bookings open up to 28 days ahead': 'ቦታ ማስያዝ እስከ 28 ቀናት ድረስ ክፍት ነው',
+  'Date': 'ቀን',
+  'Time': 'ሰዓት',
+  'Select date': 'ቀን ይምረጡ',
+  'Select time': 'ሰዓት ይምረጡ',
+  'Open calendar': 'ካላንደር ክፈት',
+  'Reservation calendar': 'የቦታ ማስያዣ ካላንደር',
+  'Previous month': 'ያለፈው ወር',
+  'Next month': 'ቀጣዩ ወር',
+  'No times left today — pick another date': 'ለዛሬ የቀረ ሰዓት የለም — ሌላ ቀን ይምረጡ',
+  'Verify your phone to confirm your table reservation': 'የጠረጴዛ ማስያዣዎን ለማረጋገጥ ስልክዎን ያረጋግጡ',
+  'Verify & Book Table': 'አረጋግጥና ጠረጴዛ አስይዝ',
+  'Phone OTP verification required before booking is placed.': 'ቦታ ማስያዣው ከመመዝገቡ በፊት የስልክ OTP ማረጋገጫ ያስፈልጋል።',
+  'Selected time is outside our opening hours.': 'የተመረጠው ሰዓት ከስራ ሰዓታችን ውጭ ነው።',
+  'Enter a valid Ethiopian phone number starting with +2519 or +2517 (e.g. +251911234567).': 'እባክዎ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር (+2519 ወይም +2517...) ያስገቡ።',
 };
 
 /**

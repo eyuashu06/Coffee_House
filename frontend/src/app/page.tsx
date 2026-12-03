@@ -16,7 +16,9 @@ import Reveal from '../components/Reveal';
 import { apiFetch } from '../lib/api';
 import { useCart, readLocalCart, saveLocalCart, clearLocalCart } from '../lib/cart';
 import Link from 'next/link';
-import EthiopianPhoneInput from '../components/EthiopianPhoneInput';
+import EthiopianPhoneInput, { extractEthiopianDigits } from '../components/EthiopianPhoneInput';
+import ReservationCalendarPicker from '../components/ReservationCalendarPicker';
+import PhoneVerificationModal from '../components/PhoneVerificationModal';
 import {
     formatEthiopianTime,
     formatOpeningHoursDisplay,
@@ -39,22 +41,20 @@ export interface PendingReservationData {
     autoSubmit?: boolean;
 }
 
-const MAX_RESERVATION_DAYS = 90;
-
-const formatLocalDateTime = (date: Date): string => {
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
-
-const getLocalNowString = (): string => formatLocalDateTime(new Date());
+const MAX_RESERVATION_DAYS = 28;
 
 const getLocalMaxReservationDate = (): Date => {
     const max = new Date();
     max.setDate(max.getDate() + MAX_RESERVATION_DAYS);
+    max.setHours(23, 59, 59, 999);
     return max;
 };
 
-const getLocalMaxString = (): string => formatLocalDateTime(getLocalMaxReservationDate());
+const splitDateTime = (dateTime: string): { date: string; time: string } => {
+    if (!dateTime || !dateTime.includes('T')) return { date: '', time: '' };
+    const [date, rawTime] = dateTime.split('T');
+    return { date: date || '', time: (rawTime || '').slice(0, 5) };
+};
 
 const getPendingReservation = (): PendingReservationData | null => {
     if (typeof window === 'undefined') return null;
@@ -158,7 +158,7 @@ function Kicker({ children }: { children: React.ReactNode }) {
 
 export default function Home() {
     const router = useRouter();
-    const { user, loading: authLoading, logout } = useAuth();
+    const { user, loading: authLoading, logout, sendPhoneOTP } = useAuth();
     const isStaff = user?.role === 'ADMIN' || user?.role === 'MANAGER';
     const { t, language, tCategory, tItem, tItemDescription, locale } = useLanguage();
     const { settings: cafeSettings, locations: cafeLocations, events: liveEvents, primaryLocation } = useCafe();
@@ -173,13 +173,17 @@ export default function Home() {
     const [activeCat, setActiveCat] = useState('all');
     const [menuSearch, setMenuSearch] = useState('');
     const [bookingData, setBookingData] = useState<{ name: string; date_time: string; party_size: number | string; contact_phone: string }>({ name: '', date_time: '', party_size: 2, contact_phone: '' });
+    const [bookingDate, setBookingDate] = useState('');
+    const [bookingTime, setBookingTime] = useState('');
     const [bookingStatus, setBookingStatus] = useState<'IDLE' | 'LOADING' | 'SUCCESS' | 'ERROR'>('IDLE');
-    // Code of the booking just made, so a guest can keep it and track the table
-    // without an account.
+    // Code of the booking just made, so the customer can keep it and track the table.
     const [bookingCode, setBookingCode] = useState<string | null>(null);
     const [bookingError, setBookingError] = useState<string | null>(null);
-    const [minDateTime, setMinDateTime] = useState('');
-    const [maxDateTime, setMaxDateTime] = useState('');
+    const [isReservationOtpOpen, setIsReservationOtpOpen] = useState(false);
+    const [reservationOtpDebugCode, setReservationOtpDebugCode] = useState<string | null>(null);
+    const [reservationOtpSmsNote, setReservationOtpSmsNote] = useState<string | null>(null);
+    const [isSendingReservationOtp, setIsSendingReservationOtp] = useState(false);
+    const pendingOtpReservationRef = useRef<typeof bookingData | null>(null);
     const isSubmittingReservationRef = useRef<boolean>(false);
     const [isOpenNow, setIsOpenNow] = useState<boolean>(() => isWithinEthiopianOperatingHours());
 
@@ -409,22 +413,32 @@ export default function Home() {
                 if (!isNaN(chosen.getTime()) && chosen.getTime() < Date.now()) {
                     setBookingError(t('Reservation time cannot be in the past. Please select an upcoming time.'));
                 } else if (!isNaN(chosen.getTime()) && chosen.getTime() > getLocalMaxReservationDate().getTime()) {
-                    setBookingError(t('Reservations can only be booked up to 3 months in advance.'));
+                    setBookingError(t('Reservations can only be booked up to 28 days in advance.'));
                 } else if (
                     bookingError &&
                     (bookingError.includes(t('Reservation time cannot be in the past')) ||
-                     bookingError.includes(t('Reservations can only be booked up to 3 months in advance.')))
+                     bookingError.includes(t('Reservations can only be booked up to 28 days in advance.')))
                 ) {
                     setBookingError(null);
                 }
             } else if (
                 bookingError &&
                 (bookingError.includes(t('Reservation time cannot be in the past')) ||
-                 bookingError.includes(t('Reservations can only be booked up to 3 months in advance.')))
+                 bookingError.includes(t('Reservations can only be booked up to 28 days in advance.')))
             ) {
                 setBookingError(null);
             }
         }
+    };
+
+    const handleReservationDatePartChange = (nextDate: string, nextTime: string) => {
+        setBookingDate(nextDate);
+        setBookingTime(nextTime);
+        if (bookingStatus === 'ERROR') {
+            setBookingStatus('IDLE');
+        }
+        const combined = nextDate && nextTime ? `${nextDate}T${nextTime}` : '';
+        handleBookingFieldChange('date_time', combined);
     };
 
     const executeReservation = async (dataToSubmit: typeof bookingData) => {
@@ -457,12 +471,15 @@ export default function Home() {
                 } catch {
                     setBookingCode(null);
                 }
-                const userName = user ? `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username : '';
+                const userName = user ? `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username : dataToSubmit.name;
+                const userPhone = user?.phone || dataToSubmit.contact_phone || '';
+                setBookingDate('');
+                setBookingTime('');
                 setBookingData({
                     name: userName,
                     date_time: '',
                     party_size: 2,
-                    contact_phone: user?.phone || '',
+                    contact_phone: userPhone,
                 });
                 setTimeout(() => setBookingStatus('IDLE'), 20000);
                 setTimeout(() => {
@@ -520,6 +537,15 @@ export default function Home() {
         }
     };
 
+    const handleReservationOtpVerified = async (_verifiedUser: any) => {
+        setIsReservationOtpOpen(false);
+        const pendingPayload = pendingOtpReservationRef.current;
+        pendingOtpReservationRef.current = null;
+        if (pendingPayload) {
+            await executeReservation(pendingPayload);
+        }
+    };
+
     const handleBookingSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
@@ -529,64 +555,131 @@ export default function Home() {
             setBookingStatus('ERROR');
             return;
         }
-        if (!bookingData.contact_phone.trim()) {
-            setBookingError(t('Please enter your contact phone number.'));
+        const phoneDigits = extractEthiopianDigits(bookingData.contact_phone);
+        if (phoneDigits.length !== 9) {
+            setBookingError(t('Enter a valid Ethiopian phone number starting with +2519 or +2517 (e.g. +251911234567).'));
             setBookingStatus('ERROR');
             return;
         }
-        if (!bookingData.date_time) {
+        const normalizedPhone = `+251${phoneDigits}`;
+
+        const combinedDateTime = bookingDate && bookingTime ? `${bookingDate}T${bookingTime}` : bookingData.date_time;
+        if (!combinedDateTime || !bookingDate || !bookingTime) {
             setBookingError(t('Choose a date and time for the table.'));
             setBookingStatus('ERROR');
             return;
         }
-        const chosen = new Date(bookingData.date_time);
+        const chosen = new Date(combinedDateTime);
         if (isNaN(chosen.getTime()) || chosen.getTime() < Date.now()) {
             setBookingError(t('Reservation time cannot be in the past. Please select an upcoming time.'));
             setBookingStatus('ERROR');
             return;
         }
         if (chosen.getTime() > getLocalMaxReservationDate().getTime()) {
-            setBookingError(t('Reservations can only be booked up to 3 months in advance.'));
+            setBookingError(t('Reservations can only be booked up to 28 days in advance.'));
             setBookingStatus('ERROR');
             return;
         }
-        if (Number(bookingData.party_size) > 6) {
+        const partyCount = Math.max(1, parseInt(String(bookingData.party_size), 10) || 1);
+        if (partyCount > 6) {
             const phone = primaryLocation?.phone || cafeSettings.primary_phone || '+251 11 555 0148';
             setBookingError(`${t('For parties larger than 6, please call us directly at')} ${phone}.`);
             setBookingStatus('ERROR');
             return;
         }
 
-        // 2. No account needed: the name and phone number on the form are all the
-        // cafe needs to hold the table, so guests book exactly like customers.
-        await executeReservation(bookingData);
+        const normalizedPayload = {
+            ...bookingData,
+            name: bookingData.name.trim(),
+            contact_phone: normalizedPhone,
+            date_time: combinedDateTime,
+            party_size: partyCount,
+        };
+
+        // 2. If the visitor has not signed in / signed up yet, verify their phone
+        // number via 6-digit SMS OTP first. Until verified, the reservation is
+        // NOT placed in the database or sent to the admin dashboard.
+        if (!user) {
+            setBookingError(null);
+            setBookingStatus('IDLE');
+            setIsSendingReservationOtp(true);
+            try {
+                // Check slot availability first so we don't ask for OTP on a full/closed slot.
+                const availParams = new URLSearchParams({
+                    date: bookingDate,
+                    time: bookingTime,
+                    guests: String(partyCount),
+                });
+                const availRes = await apiFetch(`/api/v1/reservations/availability/?${availParams.toString()}`);
+                if (availRes.ok) {
+                    const availData = await availRes.json();
+                    if (!availData.available) {
+                        const reasonMessages: Record<string, string> = {
+                            too_far_in_advance: t('Reservations can only be booked up to 28 days in advance.'),
+                            past_date: t('Reservation time cannot be in the past. Please select an upcoming time.'),
+                            fully_booked: t('That time is not available. Please try another.'),
+                            outside_hours: t('Selected time is outside our opening hours.'),
+                        };
+                        const baseMsg = reasonMessages[availData.reason] || t('That time is not available. Please try another.');
+                        const alts = Array.isArray(availData.alternatives) && availData.alternatives.length > 0
+                            ? ` ${t('Free times nearby:')} ${availData.alternatives.join(', ')}`
+                            : '';
+                        setBookingError(`${baseMsg}${alts}`);
+                        setBookingStatus('ERROR');
+                        return;
+                    }
+                }
+
+                pendingOtpReservationRef.current = normalizedPayload;
+                const otpRes = await sendPhoneOTP(normalizedPhone, normalizedPayload.name);
+                setReservationOtpDebugCode(otpRes?.debug_otp || null);
+                setReservationOtpSmsNote(otpRes?.sms_note || null);
+                setIsReservationOtpOpen(true);
+            } catch (err: any) {
+                const msg = err?.message || '';
+                if (msg.includes('wait') || msg.includes('moment') || msg.includes('429')) {
+                    pendingOtpReservationRef.current = normalizedPayload;
+                    setIsReservationOtpOpen(true);
+                } else {
+                    pendingOtpReservationRef.current = null;
+                    setBookingError(msg || t('Failed to send verification code. Please check your phone number.'));
+                    setBookingStatus('ERROR');
+                }
+            } finally {
+                setIsSendingReservationOtp(false);
+            }
+            return;
+        }
+
+        await executeReservation(normalizedPayload);
     };
 
     useEffect(() => {
-        // Starts from today at current time onwards, capped to 3 months ahead
-        setMinDateTime(getLocalNowString());
-        setMaxDateTime(getLocalMaxString());
-        const timer = setInterval(() => {
-            setMinDateTime(getLocalNowString());
-            setMaxDateTime(getLocalMaxString());
-        }, 60000);
-
-        // Restore any saved guest reservation on load
+        // Restore any saved reservation fields on load (within valid 28-day window)
         const pending = getPendingReservation();
         if (pending) {
+            const parts = splitDateTime(pending.date_time || '');
+            const chosen = pending.date_time ? new Date(pending.date_time) : null;
+            const isValidSavedDate =
+                chosen &&
+                !isNaN(chosen.getTime()) &&
+                chosen.getTime() >= Date.now() &&
+                chosen.getTime() <= getLocalMaxReservationDate().getTime();
+            if (isValidSavedDate) {
+                setBookingDate(parts.date);
+                setBookingTime(parts.time);
+            }
             setBookingData(prev => ({
                 name: pending.name || prev.name,
-                date_time: pending.date_time || prev.date_time,
+                date_time: isValidSavedDate ? pending.date_time : '',
                 party_size: pending.party_size || prev.party_size,
                 contact_phone: pending.contact_phone || prev.contact_phone,
             }));
         }
-
-        return () => clearInterval(timer);
     }, []);
 
     useEffect(() => {
-        if (!user) return;
+        if (!user || isSubmittingReservationRef.current) return;
         const pending = getPendingReservation();
         const userFullName = `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username;
         if (pending) {
@@ -596,6 +689,9 @@ export default function Home() {
                 party_size: pending.party_size || 2,
                 contact_phone: pending.contact_phone || user.phone || '',
             };
+            const parts = splitDateTime(updated.date_time);
+            if (parts.date) setBookingDate(parts.date);
+            if (parts.time) setBookingTime(parts.time);
             setBookingData(prev => ({
                 ...prev,
                 ...updated,
@@ -1481,23 +1577,14 @@ export default function Home() {
                                                 </div>
                                             </div>
                                             <div className="sm:col-span-2">
-                                                <label htmlFor="bk-date" className="block text-[14.5px] text-[var(--muted)] mb-2">{t('Date & time')}</label>
-                                                <input
-                                                    id="bk-date"
-                                                    type="datetime-local"
-                                                    min={minDateTime}
-                                                    max={maxDateTime}
-                                                    required
-                                                    value={bookingData.date_time}
-                                                    onFocus={() => {
-                                                        setMinDateTime(getLocalNowString());
-                                                        setMaxDateTime(getLocalMaxString());
-                                                    }}
-                                                    onChange={(e) => handleBookingFieldChange('date_time', e.target.value)}
-                                                    className="field w-full h-12 px-3.5 sm:px-4 text-[15px] sm:text-[16px]"
+                                                <ReservationCalendarPicker
+                                                    selectedDate={bookingDate}
+                                                    selectedTime={bookingTime}
+                                                    onChange={handleReservationDatePartChange}
+                                                    maxDays={MAX_RESERVATION_DAYS}
                                                 />
                                                 <p className="mt-1.5 text-[12px] text-[var(--muted)]">
-                                                    {t('Bookings open up to 3 months ahead')}
+                                                    {t('Bookings open up to 28 days ahead')}
                                                 </p>
                                                 {bookingData.date_time && (
                                                     <div className="mt-2.5 p-3 rounded-[12px] bg-[var(--surface-2,var(--surface))] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px]">
@@ -1523,10 +1610,18 @@ export default function Home() {
                                             </div>
                                             <div className="sm:col-span-2 flex flex-col gap-3 pt-1">
                                                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                                                    <button id="bk-btn" type="submit" disabled={bookingStatus === 'LOADING'} className="h-12 px-8 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[16px] font-semibold hover:brightness-110 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
-                                                        {bookingStatus === 'LOADING' ? t('Booking your table...') : t('Book a table')}
+                                                    <button id="bk-btn" type="submit" disabled={bookingStatus === 'LOADING' || isSendingReservationOtp} className="h-12 px-8 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[16px] font-semibold hover:brightness-110 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+                                                        {isSendingReservationOtp
+                                                            ? t('Sending verification code...')
+                                                            : bookingStatus === 'LOADING'
+                                                            ? t('Booking your table...')
+                                                            : t('Book a table')}
                                                     </button>
-                                                    <p id="bk-note" className="text-[13.5px] italic text-[var(--muted)]">{t('No deposit — we hold your table for 20 minutes.')}</p>
+                                                    <p id="bk-note" className="text-[13.5px] italic text-[var(--muted)]">
+                                                        {!user
+                                                            ? t('Phone OTP verification required before booking is placed.')
+                                                            : t('No deposit — we hold your table for 20 minutes.')}
+                                                    </p>
                                                 </div>
                                                 {(bookingStatus === 'SUCCESS' || bookingCode) && (
                                                     <div className="p-3.5 rounded-[14px] bg-[var(--accent-soft)]/50 border border-[var(--accent)]/40 space-y-2">
@@ -1912,6 +2007,32 @@ export default function Home() {
             />
             {/* Bilingual AI assistant (RAG, grounded in the live menu database) */}
             <AssistantChat onAddToCart={handleChatAddToCart} onOpenCart={() => setIsCartOpen(true)} />
+
+            <PhoneVerificationModal
+                isOpen={isReservationOtpOpen}
+                onClose={() => {
+                    setIsReservationOtpOpen(false);
+                    pendingOtpReservationRef.current = null;
+                }}
+                phone={
+                    pendingOtpReservationRef.current?.contact_phone ||
+                    (extractEthiopianDigits(bookingData.contact_phone).length === 9
+                        ? `+251${extractEthiopianDigits(bookingData.contact_phone)}`
+                        : bookingData.contact_phone)
+                }
+                name={pendingOtpReservationRef.current?.name || bookingData.name}
+                subtitle={t('Verify your phone to confirm your table reservation')}
+                submitLabel={t('Verify & Book Table')}
+                initialDebugOtp={reservationOtpDebugCode}
+                initialSmsNote={reservationOtpSmsNote}
+                onVerified={handleReservationOtpVerified}
+                onChangePhone={() => {
+                    setIsReservationOtpOpen(false);
+                    pendingOtpReservationRef.current = null;
+                    const el = document.getElementById('bk-phone');
+                    if (el) el.focus();
+                }}
+            />
 
             <CartDrawer
                 isOpen={isCartOpen}
