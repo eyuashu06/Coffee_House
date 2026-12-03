@@ -181,24 +181,49 @@ class ReservationAvailabilityTests(TestCase):
             )
             self.assertTrue(ok, f'{suggestion} was suggested but is not free')
 
-    def test_anonymous_caller_can_book_with_name_and_phone(self):
-        """No account needed: the name and phone number are enough."""
+    def test_anonymous_caller_cannot_create_reservation_without_otp_auth(self):
+        """Unauthenticated guests must verify phone OTP before a reservation is placed."""
         self.client.force_authenticate(user=None)
         res = self.client.post('/api/v1/reservations/', self._payload(), format='json')
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertFalse(TableReservation.objects.exists())
+
+    def test_guest_can_book_after_phone_otp_verification(self):
+        """Verifying SMS OTP authenticates the guest so their reservation can be placed."""
+        from unittest import mock
+        from apps.accounts.models import PhoneOTP
+
+        self.client.force_authenticate(user=None)
+        with mock.patch('apps.accounts.views.send_otp_sms', return_value=(True, {'sent': True})):
+            send_res = self.client.post('/api/v1/auth/phone-otp/send/', {
+                'phone': '+251911223399',
+                'name': 'Liya Bekele',
+            }, format='json')
+        self.assertEqual(send_res.status_code, status.HTTP_200_OK)
+        # Still no reservation created before OTP verification
+        self.assertFalse(TableReservation.objects.exists())
+
+        otp = PhoneOTP.objects.filter(phone='+251911223399', is_verified=False).first()
+        self.assertIsNotNone(otp)
+        verify_res = self.client.post('/api/v1/auth/phone-otp/verify/', {
+            'phone': '+251911223399',
+            'otp_code': otp.otp_code,
+            'name': 'Liya Bekele',
+        }, format='json')
+        self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
+
+        # Now the cookie-authenticated client can place the reservation
+        res = self.client.post(
+            '/api/v1/reservations/',
+            self._payload(contact_phone='+251911223399'),
+            format='json',
+        )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertTrue(res.data.get('order_code'))
         booking = TableReservation.objects.get()
-        self.assertIsNone(booking.user)
+        self.assertIsNotNone(booking.user)
+        self.assertEqual(booking.user.phone, '+251911223399')
         self.assertEqual(booking.name, 'Liya Bekele')
-        self.assertEqual(booking.contact_phone, '+251911000888')
-
-    def test_anonymous_booking_without_a_phone_is_rejected(self):
-        self.client.force_authenticate(user=None)
-        payload = self._payload()
-        payload.pop('contact_phone', None)
-        res = self.client.post('/api/v1/reservations/', payload, format='json')
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertFalse(TableReservation.objects.exists())
 
     def test_booking_outside_operating_hours_is_rejected(self):
         after_hours = self.when.replace(hour=23, minute=0)
