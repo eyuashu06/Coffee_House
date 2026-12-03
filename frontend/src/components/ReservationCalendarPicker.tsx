@@ -1,0 +1,358 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLanguage } from '../context/LanguageContext';
+import { convertToEthiopianTime, formatStandardTime } from '../utils/ethiopianTime';
+
+export interface ReservationCalendarPickerProps {
+  selectedDate: string; // YYYY-MM-DD or ''
+  selectedTime: string; // HH:MM or ''
+  onChange: (dateStr: string, timeStr: string) => void;
+  maxDays?: number;
+}
+
+const WEEKDAYS_EN = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+const WEEKDAYS_AM = ['እሁ', 'ሰኞ', 'ማክ', 'ረቡ', 'ሐሙ', 'ዓር', 'ቅዳ'];
+
+function toYMD(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function parseYMD(ymd: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+  return dt;
+}
+
+function startOfDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function buildTimeSlotsForDate(selectedDate: string): Array<{ value: string; hour24: number; minute: number; disabled: boolean }> {
+  const now = new Date();
+  const parsed = selectedDate ? parseYMD(selectedDate) : null;
+  const targetDay = parsed || startOfDay(now);
+  const weekday = targetDay.getDay(); // 0=Sun, 5=Fri, 6=Sat
+
+  let openHour = 7;
+  let closeHour = 21; // Mon-Thu closes 21:00 (last slot 20:30)
+  if (weekday === 5 || weekday === 6) {
+    openHour = 7;
+    closeHour = 22; // Fri-Sat closes 22:00 (last slot 21:30)
+  } else if (weekday === 0) {
+    openHour = 8;
+    closeHour = 21; // Sun 08:00-21:00 (last slot 20:30)
+  }
+
+  const isToday = parsed ? toYMD(parsed) === toYMD(now) : false;
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+
+  const slots: Array<{ value: string; hour24: number; minute: number; disabled: boolean }> = [];
+  for (let h = openHour; h < closeHour; h++) {
+    for (const m of [0, 30]) {
+      const slotMins = h * 60 + m;
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const value = `${pad(h)}:${pad(m)}`;
+      const disabled = isToday && slotMins <= nowMins + 5;
+      slots.push({ value, hour24: h, minute: m, disabled });
+    }
+  }
+  return slots;
+}
+
+export default function ReservationCalendarPicker({
+  selectedDate,
+  selectedTime,
+  onChange,
+  maxDays = 28,
+}: ReservationCalendarPickerProps) {
+  const { t, language, locale } = useLanguage();
+  const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const today = useMemo(() => startOfDay(new Date()), []);
+  const maxDate = useMemo(() => {
+    const d = new Date(today);
+    d.setDate(d.getDate() + maxDays);
+    return startOfDay(d);
+  }, [today, maxDays]);
+
+  const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => {
+    const parsed = selectedDate ? parseYMD(selectedDate) : null;
+    const base = parsed && parsed >= today && parsed <= maxDate ? parsed : today;
+    return { year: base.getFullYear(), month: base.getMonth() };
+  });
+
+  // Sync viewMonth if selectedDate changes externally into valid range
+  useEffect(() => {
+    const parsed = selectedDate ? parseYMD(selectedDate) : null;
+    if (parsed && parsed >= today && parsed <= maxDate) {
+      setViewMonth({ year: parsed.getFullYear(), month: parsed.getMonth() });
+    }
+  }, [selectedDate, today, maxDate]);
+
+  // Close calendar when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
+
+  // Calendar grid for viewMonth
+  const firstOfMonth = new Date(viewMonth.year, viewMonth.month, 1);
+  const daysInMonth = new Date(viewMonth.year, viewMonth.month + 1, 0).getDate();
+  const startWeekday = firstOfMonth.getDay();
+
+  // Only allow navigating to adjacent month if it actually contains valid days
+  const canGoPrevMonth = useMemo(() => {
+    const prevMonthLastDay = new Date(viewMonth.year, viewMonth.month, 0);
+    return startOfDay(prevMonthLastDay) >= today;
+  }, [viewMonth, today]);
+
+  const canGoNextMonth = useMemo(() => {
+    const nextMonthFirstDay = new Date(viewMonth.year, viewMonth.month + 1, 1);
+    return startOfDay(nextMonthFirstDay) <= maxDate;
+  }, [viewMonth, maxDate]);
+
+  const goPrevMonth = () => {
+    if (!canGoPrevMonth) return;
+    setViewMonth((prev) => {
+      const d = new Date(prev.year, prev.month - 1, 1);
+      return { year: d.getFullYear(), month: d.getMonth() };
+    });
+  };
+
+  const goNextMonth = () => {
+    if (!canGoNextMonth) return;
+    setViewMonth((prev) => {
+      const d = new Date(prev.year, prev.month + 1, 1);
+      return { year: d.getFullYear(), month: d.getMonth() };
+    });
+  };
+
+  const handleSelectDay = (dayNum: number) => {
+    const clicked = new Date(viewMonth.year, viewMonth.month, dayNum);
+    if (clicked < today || clicked > maxDate) return;
+    const ymd = toYMD(clicked);
+    let nextTime = selectedTime;
+    if (nextTime) {
+      const nextSlots = buildTimeSlotsForDate(ymd);
+      const match = nextSlots.find((s) => s.value === nextTime);
+      if (!match || match.disabled) {
+        nextTime = '';
+      }
+    }
+    onChange(ymd, nextTime);
+    // Close calendar automatically once the user picks a day
+    setIsOpen(false);
+  };
+
+  const displayDateValue = useMemo(() => {
+    const parsed = selectedDate ? parseYMD(selectedDate) : null;
+    if (!parsed) return '';
+    return parsed.toLocaleDateString(locale, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  }, [selectedDate, locale]);
+
+  const monthHeading = useMemo(() => {
+    return new Date(viewMonth.year, viewMonth.month, 1).toLocaleDateString(locale, {
+      month: 'long',
+      year: 'numeric',
+    });
+  }, [viewMonth, locale]);
+
+  const timeSlots = useMemo(() => buildTimeSlotsForDate(selectedDate), [selectedDate]);
+  const availableTimeSlots = useMemo(() => timeSlots.filter((s) => !s.disabled), [timeSlots]);
+  const weekdays = language === 'am' ? WEEKDAYS_AM : WEEKDAYS_EN;
+  const todayYmd = toYMD(today);
+
+  return (
+    <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {/* Date input + custom normal calendar popover */}
+      <div ref={containerRef} className="relative">
+        <label htmlFor="bk-date" className="block text-[14.5px] text-[var(--muted)] mb-2">
+          {t('Date')}
+        </label>
+        <div className="relative">
+          <input
+            id="bk-date"
+            type="text"
+            readOnly
+            value={displayDateValue}
+            onClick={() => setIsOpen((prev) => !prev)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setIsOpen((prev) => !prev);
+              }
+            }}
+            placeholder={t('Select date')}
+            className="field w-full h-12 pl-4 pr-11 text-[15px] cursor-pointer select-none"
+          />
+          <button
+            type="button"
+            onClick={() => setIsOpen((prev) => !prev)}
+            aria-label={t('Open calendar')}
+            aria-expanded={isOpen}
+            aria-haspopup="dialog"
+            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--muted)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)]/60 transition-colors cursor-pointer"
+          >
+            <i className="ph ph-calendar-blank text-[18px]"></i>
+          </button>
+        </div>
+
+        {isOpen && (
+          <div
+            role="dialog"
+            aria-label={t('Reservation calendar')}
+            className="absolute left-0 top-full mt-2 z-50 w-full min-w-[285px] max-w-[340px] rounded-[16px] bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow)] p-4 animate-fade-in"
+          >
+            {/* Header: locked to valid months/year — no year switcher */}
+            <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-[var(--border)]">
+              <button
+                type="button"
+                onClick={goPrevMonth}
+                disabled={!canGoPrevMonth}
+                aria-label={t('Previous month')}
+                className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                <i className="ph ph-caret-left text-sm font-bold"></i>
+              </button>
+
+              <span className="font-display text-[16px] font-bold text-[var(--text)] select-none">
+                {monthHeading}
+              </span>
+
+              <button
+                type="button"
+                onClick={goNextMonth}
+                disabled={!canGoNextMonth}
+                aria-label={t('Next month')}
+                className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                <i className="ph ph-caret-right text-sm font-bold"></i>
+              </button>
+            </div>
+
+            {/* Weekday header row */}
+            <div className="grid grid-cols-7 gap-1 mb-1.5 text-center">
+              {weekdays.map((wd) => (
+                <div
+                  key={wd}
+                  className="h-7 flex items-center justify-center text-[11.5px] font-semibold uppercase tracking-wider text-[var(--muted)] select-none"
+                >
+                  {wd}
+                </div>
+              ))}
+            </div>
+
+            {/* Day cells */}
+            <div className="grid grid-cols-7 gap-1">
+              {Array.from({ length: startWeekday }).map((_, idx) => (
+                <div key={`empty-${idx}`} className="h-9" />
+              ))}
+
+              {Array.from({ length: daysInMonth }).map((_, idx) => {
+                const dayNum = idx + 1;
+                const cellDate = new Date(viewMonth.year, viewMonth.month, dayNum);
+                const cellYmd = toYMD(cellDate);
+                const isDisabled = cellDate < today || cellDate > maxDate;
+                const isToday = cellYmd === todayYmd;
+                const isSelected = cellYmd === selectedDate;
+
+                return (
+                  <button
+                    key={cellYmd}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => handleSelectDay(dayNum)}
+                    aria-label={cellDate.toLocaleDateString(locale, {
+                      weekday: 'long',
+                      month: 'long',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                    aria-pressed={isSelected}
+                    className={`h-9 w-full rounded-[10px] text-[13.5px] font-medium transition-all flex items-center justify-center ${
+                      isSelected
+                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-bold shadow-sm cursor-pointer'
+                        : isDisabled
+                        ? 'text-[var(--muted)] opacity-25 cursor-not-allowed'
+                        : isToday
+                        ? 'border border-[var(--accent)]/60 text-[var(--accent)] font-bold hover:bg-[var(--accent-soft)] cursor-pointer'
+                        : 'text-[var(--text)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] cursor-pointer'
+                    }`}
+                  >
+                    {dayNum}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-3 pt-2.5 border-t border-[var(--border)] flex items-center justify-between text-[11.5px] text-[var(--muted)]">
+              <span>{t('Bookings open up to 28 days ahead')}</span>
+              <span className="font-mono text-[var(--accent)] font-semibold">{viewMonth.year}</span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Time slot selector */}
+      <div>
+        <label htmlFor="bk-time" className="block text-[14.5px] text-[var(--muted)] mb-2">
+          {t('Time')}
+        </label>
+        <div className="relative">
+          <select
+            id="bk-time"
+            value={selectedTime}
+            onChange={(e) => onChange(selectedDate, e.target.value)}
+            disabled={availableTimeSlots.length === 0}
+            className="field w-full h-12 pl-4 pr-10 text-[15px] appearance-none cursor-pointer disabled:opacity-50"
+          >
+            <option value="">
+              {availableTimeSlots.length === 0
+                ? t('No times left today — pick another date')
+                : t('Select time')}
+            </option>
+            {availableTimeSlots.map((slot) => {
+              const std = formatStandardTime(slot.hour24, slot.minute);
+              const eth = convertToEthiopianTime(slot.hour24, slot.minute);
+              const label =
+                language === 'am'
+                  ? `${eth.formattedAm} (${std})`
+                  : `${std} · ${eth.formattedEn}`;
+              return (
+                <option key={slot.value} value={slot.value}>
+                  {label}
+                </option>
+              );
+            })}
+          </select>
+          <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)]">
+            <i className="ph ph-clock text-[18px]"></i>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

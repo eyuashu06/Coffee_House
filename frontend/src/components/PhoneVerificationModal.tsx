@@ -10,6 +10,8 @@ interface PhoneVerificationModalProps {
   onClose: () => void;
   phone: string;
   name?: string;
+  subtitle?: string;
+  submitLabel?: string;
   initialDebugOtp?: string | null;
   initialSmsNote?: string | null;
   onVerified: (user: any) => Promise<void> | void;
@@ -21,6 +23,8 @@ export default function PhoneVerificationModal({
   onClose,
   phone,
   name,
+  subtitle,
+  submitLabel,
   initialDebugOtp,
   initialSmsNote,
   onVerified,
@@ -149,7 +153,8 @@ export default function PhoneVerificationModal({
                 {language === 'am' ? 'ስልክ ቁጥርዎን ያረጋግጡ' : t('Verify Phone Number')}
               </h3>
               <p className="text-xs text-[var(--muted)]">
-                {language === 'am' ? 'ከመክፈልዎ በፊት ስልክዎን ያረጋግጡ' : t('Verify your phone to proceed to payment')}
+                {subtitle ||
+                  (language === 'am' ? 'ከመክፈልዎ በፊት ስልክዎን ያረጋግጡ' : t('Verify your phone to proceed to payment'))}
               </p>
             </div>
           </div>
@@ -310,7 +315,10 @@ export default function PhoneVerificationModal({
               </>
             ) : (
               <>
-                <span>{language === 'am' ? 'አረጋግጥና ወደ ክፍያ ቀጥል' : t('Verify & Continue to Payment')}</span>
+                <span>
+                  {submitLabel ||
+                    (language === 'am' ? 'አረጋግጥና ወደ ክፍያ ቀጥል' : t('Verify & Continue to Payment'))}
+                </span>
                 <i className="ph ph-arrow-right text-base"></i>
               </>
             )}
