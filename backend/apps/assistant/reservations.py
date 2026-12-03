@@ -22,7 +22,7 @@ ACTIVE_STATUSES = ['PENDING', 'CONFIRMED']
 DEFAULT_MAX_GUESTS = 10
 DEFAULT_TOTAL_TABLES = 4
 DEFAULT_SLOT_MINUTES = 90
-DEFAULT_MAX_ADVANCE_DAYS = 90
+DEFAULT_MAX_ADVANCE_DAYS = 28
 
 
 def max_guests():
@@ -93,7 +93,8 @@ def check_availability(date_str, time_str, guests):
         return False, 'invalid_datetime'
     if when < timezone.now() - timedelta(minutes=1):
         return False, 'past_date'
-    if when > timezone.now() + timedelta(days=max_advance_days()):
+    max_allowed_date = timezone.localdate() + timedelta(days=max_advance_days())
+    if timezone.localtime(when).date() > max_allowed_date:
         return False, 'too_far_in_advance'
     if guests and guests > max_guests():
         return False, 'too_large'
@@ -167,7 +168,8 @@ def create_reservation(name, phone, date_str, time_str, guests, user=None):
         return None, 'invalid_datetime'
     if when < timezone.now():
         return None, 'past_date'
-    if when > timezone.now() + timedelta(days=max_advance_days()):
+    max_allowed_date = timezone.localdate() + timedelta(days=max_advance_days())
+    if timezone.localtime(when).date() > max_allowed_date:
         return None, 'too_far_in_advance'
     if guests > max_guests():
         return None, 'too_large'

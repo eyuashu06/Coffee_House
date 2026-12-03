@@ -90,17 +90,33 @@ class ReservationAvailabilityTests(TestCase):
         res = self.client.post('/api/v1/reservations/', self._payload(date_time=past.isoformat()), format='json')
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_far_future_year_beyond_three_months_is_rejected(self):
-        far_future = timezone.localtime(timezone.now() + timedelta(days=120)).replace(
+    def test_far_future_and_beyond_28_days_is_rejected(self):
+        # 29+ days ahead must be rejected (limit is 28 days)
+        beyond_limit = timezone.localtime(timezone.now() + timedelta(days=35)).replace(
             hour=14, minute=0, second=0, microsecond=0,
         )
-        res = self.client.post('/api/v1/reservations/', self._payload(date_time=far_future.isoformat()), format='json')
+        res = self.client.post('/api/v1/reservations/', self._payload(date_time=beyond_limit.isoformat()), format='json')
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('3 months', ' '.join(res.data['date_time']))
+        self.assertIn('28 days', ' '.join(res.data['date_time']))
 
-        year_2031 = far_future.replace(year=2031)
+        # 3rd month (90 days) and another year (2031) must also be rejected
+        third_month = timezone.localtime(timezone.now() + timedelta(days=90)).replace(
+            hour=14, minute=0, second=0, microsecond=0,
+        )
+        res_90 = self.client.post('/api/v1/reservations/', self._payload(date_time=third_month.isoformat()), format='json')
+        self.assertEqual(res_90.status_code, status.HTTP_400_BAD_REQUEST)
+
+        year_2031 = beyond_limit.replace(year=2031)
         res_2031 = self.client.post('/api/v1/reservations/', self._payload(date_time=year_2031.isoformat()), format='json')
         self.assertEqual(res_2031.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_booking_on_day_28_is_accepted(self):
+        day_28 = timezone.localtime(timezone.now() + timedelta(days=28)).replace(
+            hour=14, minute=0, second=0, microsecond=0,
+        )
+        res = self.client.post('/api/v1/reservations/', self._payload(date_time=day_28.isoformat()), format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(TableReservation.objects.count(), 1)
 
     def test_malformed_datetime_is_rejected(self):
         res = self.client.post('/api/v1/reservations/', self._payload(date_time='next tuesday'), format='json')
