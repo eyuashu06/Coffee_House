@@ -147,10 +147,10 @@ export const translations: Record<string, string> = {
   'settled payments': 'የተረጋገጡ ክፍያዎች',
   'Admin / Manager Dashboard': 'የአድሚን / አስተዳዳሪ ዳሽቦርድ',
   'Dashboard': 'ዳሽቦርድ',
-  'Sign In / Sign Up': 'ግባ / ተመዝገብ',
-  'Sign In / Join': 'ግባ / ተቀላቀል',
+  'Sign In / Sign Up': 'ይግቡ / ይመዝገቡ',
+  'Sign In / Join': 'ይግቡ / ይመዝገቡ',
   'Sign in to view your account': 'መለያዎን ለማየት ይግቡ',
-  'Sign In / Register': 'ግባ / ተመዝገብ',
+  'Sign In / Register': 'ይግቡ / ይመዝገቡ',
   '30 Days': '30 ቀናት',
   '7 Days': '7 ቀናት',
   'Last 30 Days Revenue': 'ያለፉት 30 ቀናት ገቢ',
@@ -166,6 +166,7 @@ export const translations: Record<string, string> = {
   'Shopping Cart': 'የግዢ ቅርጫት',
   'Your Cart': 'የእርስዎ ቅርጫት',
   'Cart is Empty': 'ቅርጫትዎ ባዶ ነው',
+  'Open cart': 'ቅርጫቱን ክፈት',
   'Artisanal Reserve': 'አርቲሳናል ሪዘርቭ',
   'Craft Micro-Lot Roasters': 'ልዩ የቆሎ ቡና አዘጋጆች',
   'Track': 'ትዕዛዝ መከታተያ',
@@ -182,6 +183,8 @@ export const translations: Record<string, string> = {
   'Roasted over glowing coals, brewed in the clay jebena.': 'በጋለ ፍም ላይ የተቆላ፣ በባህላዊ ሸክላ ጀበና የተፈላ።',
   'Handcrafted coffees, teas, and fresh kitchen specialties. Prices in birr, taxes included — our traditional ceremony is always poured fresh.':
     'በእጅ የተመረጡ ቡናዎች፣ ሻዮች እና ትኩስ የኩሽና ምግቦች። ዋጋዎች በብር፣ ታክስን ጨምሮ — ባህላዊ የቡና ሥነ-ሥርዓታችን ሁልጊዜም ትኩስ እንደሆነ ይቀርባል።',
+  'Artisanal Ethiopian single origins, handcrafted roasts, and traditional coffee ceremony in the heart of Addis Ababa.':
+    'በአዲስ አበባ እምብርት ውስጥ የሚገኝ ባህላዊ የኢትዮጵያ የቡና ሥነ-ሥርዓት፣ የተመረጡ ቡናዎችና ልዩ ምግቦች።',
   'Artisanal Ethiopian single origins, handcrafted roasts, and traditional buna ceremony in the heart of Addis Ababa.':
     'በአዲስ አበባ እምብርት ውስጥ የሚገኝ ባህላዊ የኢትዮጵያ የቡና ሥነ-ሥርዓት፣ የተመረጡ ቡናዎችና ልዩ ምግቦች።',
   'Fri': 'ዓርብ',
@@ -193,6 +196,8 @@ export const translations: Record<string, string> = {
     'በቡና ሁብ ባህላዊውን የቡና ሥነ-ሥርዓት በውስጥ አዘጋጅተናል። በየከሰዓቱ ምጣዱ ይጣዳል፣ አዳራሹ በዕጣኑ ጢስ ይሞላል፤ በአቅራቢያው የተቀመጠ ሁሉ የመጀመሪያውን ጽዋ ያገኛል።',
   'The pour matters as much as the roast. The jebena is lifted high so the stream falls thin and steady into small handleless cups — sini — and the coffee arrives in three rounds, each weaker and sweeter than the last: abol, tona, and baraka, the blessing. Leaving before the third is bad manners; staying for it is how strangers become regulars.':
     'የቡናው አቀዳድ ልክ እንደ ቁሊቱ ትልቅ ዋጋ አለው። ጀበናው ከፍ ተደርጎ ወደ ሲኒው በለሰለሰ መስመር ይወርዳል፤ ቡናውም በሦስት ዙር ይቀርባል፦ አቦል፣ ቶና፣ እና በረካ። ከሦስተኛው ዙር በፊት መሄድ ስነ-ስርዓት አይደለም፤ እስከ መጨረሻው መቆየት ደግሞ እንግዶችን ቋሚ ወዳጅ ያደርጋል።',
+  '— Traditional Ethiopian hospitality offered to every guest, a celebration of warmth and friendship never rushed through.':
+    'ለእንግዳ የሚቀርብ የመጀመሪያው የክብር መስተንግዶ፣ በፍጥነት የማይሸኙበት የፍቅርና የወዳጅነት ክብረ-በዓል ነው።',
   '— “Come, let’s drink coffee!” The first hospitality offered to a guest, a celebration of love and friendship never rushed through.':
     'ለእንግዳ የሚቀርብ የመጀመሪያው የክብር መስተንግዶ፣ በፍጥነት የማይሸኙበት የፍቅርና የወዳጅነት ክብረ-በዓል ነው።',
   '— “Coffee is our bread.” The first thing a guest is offered, the last thing they are rushed through.':
@@ -223,6 +228,7 @@ export const translations: Record<string, string> = {
     'ከአንድ ጀበና ሦስት ዙር — ቡና በሰከነ መንፈስ የሚጠጣበት፣ ከተፈጠረበት መሬት።',
   'pickup & delivery': 'በእጅ መውሰድና ማድረሻ',
   'save a stool': 'ቦታ ያስይዙ',
+  'coffee, teas & bites': 'ቡና፣ ሻይና ምግቦች',
   'buna, teas & bites': 'ቡና፣ ሻይና ምግቦች',
   'from Kaldi\'s hills': 'ከቃልዲ ኮረብታዎች',
   'order status': 'የትዕዛዝ ሁኔታ',
@@ -233,7 +239,8 @@ export const translations: Record<string, string> = {
     'ከአንድ እርሻ በጥንቃቄ ተመርጠው በማለዳ በዝግታ የተቆሉ፣ የላቀ መዓዛና ጣዕም ያላቸው የቡና ፍሬዎች።',
   'Explore Reserve Menu': 'የሜኑ ምርጫዎችን ይመልከቱ',
   'Ask AI Sommelier': 'የቡና ረዳት ጠይቅ',
-  'Ask Buna': 'ቡናን ጠይቅ',
+  'Ask Assistant': 'ረዳቱን ጠይቅ',
+  'Ask Buna': 'ረዳቱን ጠይቅ',
   'Buna Hub Assistant': 'የቡና ሀብ ረዳት',
   'Menu & reservations help': 'ስለ ሜኑ እና ቦታ ማስያዝ እርዳታ',
   'Start a new conversation': 'አዲስ ውይይት ጀምር',
@@ -357,6 +364,8 @@ export const translations: Record<string, string> = {
   'Order': 'ትዕዛዝ',
 
   // ── Footer ────────────────────────────────────────────────────────────
+  'An Ethiopian coffee house in Piassa — coffee ceremony, slow teas, and a kitchen that stays open late.':
+    'በፒያሳ የቡና ቤት — ባህላዊ ቡና፣ ልዩ ሻዮችና እስከ ሌሊት ክፍት የሆነ ኩሽና።',
   'An Ethiopian coffee house in Piassa — ceremony buna, slow teas, and a kitchen that stays open late.':
     'በፒያሳ የቡና ቤት — ባህላዊ ቡና፣ ልዩ ሻዮችና እስከ ሌሊት ክፍት የሆነ ኩሽና።',
   'Find us': 'አድራሻችን',
@@ -400,6 +409,7 @@ export const translations: Record<string, string> = {
   'Enter a valid email address, e.g. name@gmail.com.': 'ትክክለኛ የኢሜይል አድራሻ ያስገቡ፣ ለምሳሌ abebe@gmail.com።',
   'Username must be at least 3 characters long.': 'የተጠቃሚ ስም ቢያንስ 3 ፊደላት ሊኖሩት ይገባል።',
   'Password must be at least 6 characters long.': 'የይለፍ ቃል ቢያንስ 6 ፊደላት ሊኖሩት ይገባል።',
+  'Signed in successfully!': 'በተሳካ ሁኔታ ገብተዋል!',
   'Logged in successfully!': 'በተሳካ ሁኔታ ገብተዋል!',
   'Account created successfully!': 'መለያዎ በተሳካ ሁኔታ ተፈጥሯል!',
   'Send Reset Link': 'የማስተካከያ ሊንክ ላክ',
@@ -519,6 +529,7 @@ export const translations: Record<string, string> = {
   'Order History': 'የትዕዛዝ ታሪክ',
   'Active Orders': 'አሁን ያሉ ትዕዛዞች',
   'No orders yet': 'እስካሁን ምንም ትዕዛዝ የለም',
+  'Looks like you haven\'t tasted our coffee yet.': 'ገና ቡናችንን አልቀመሱም ይመስላል።',
   'Looks like you haven\'t tasted our buna yet.': 'ገና ቡናችንን አልቀመሱም ይመስላል።',
   'Loading orders...': 'ትዕዛዞች በመጫን ላይ...',
   'View Receipt': 'ደረሰኝ ይመልከቱ',
@@ -741,6 +752,7 @@ export const translations: Record<string, string> = {
     'የምስሉ መጠን ከ5MB ይበልጣል። እባክዎ አነስ ያለ ፋይል ይምረጡ።',
   'View, filter, search, and update customer orders in real time.':
     'የደንበኞችን ትዕዛዞች በቀጥታ ይመልከቱ፣ ያጣሩ፣ ይፈልጉ እና ያሻሽሉ።',
+  'Come, drink coffee': 'ቡና ጠጡ — ኑ፣ ቡና ጠጡ',
   'Buna tetu — come, drink coffee': 'ቡና ጠጡ — ኑ፣ ቡና ጠጡ',
   // ── Ethiopian Local Time & Phone ──────────────────────────────────────────
   'Ethiopian local time': 'የኢትዮጵያ ሰዓት አቆጣጠር',
@@ -1292,7 +1304,7 @@ export const itemDescriptionTranslations: Record<string, string> = {
   'Total': 'ድምር',
   'Preferences & Controls': 'ምርጫዎች እና መቆጣጠሪያዎች',
   'Send Verification Code': 'የማረጋገጫ ኮድ ላክ',
-  'Verify & Sign In': 'አረጋግጥና ግባ',
+  'Verify & Sign In': 'አረጋግጥና ይግቡ',
   'Verification code sent to': 'ኮድ የተላከበት ስልክ ቁጥር',
   '6-Digit SMS Verification Code (OTP)': 'ባለ 6-አሃዝ የኤስኤምኤስ ማረጋገጫ ኮድ (OTP)',
   'Change Phone': 'ስልክ ቀይር',
@@ -1361,6 +1373,8 @@ export const itemDescriptionTranslations: Record<string, string> = {
   'Phone OTP verification required before booking is placed.': 'ቦታ ማስያዣው ከመመዝገቡ በፊት የስልክ OTP ማረጋገጫ ያስፈልጋል።',
   'Selected time is outside our opening hours.': 'የተመረጠው ሰዓት ከስራ ሰዓታችን ውጭ ነው።',
   'Enter a valid Ethiopian phone number starting with +2519 or +2517 (e.g. +251911234567).': 'እባክዎ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር (+2519 ወይም +2517...) ያስገቡ።',
+  'SMS delivery is temporarily unavailable. Please try resending in a moment.': 'የኤስኤምኤስ መልእክት ለጊዜው አልተላከም። እባክዎ ከጥቂት ጊዜ በኋላ እንደገና ይሞክሩ።',
+  'The traditional coffee ceremony, poured from a clay jebena.': 'ባህላዊው የቡና ሥነ-ሥርዓት፣ ከሸክላ ጀበና የሚቀዳ።',
 };
 
 /**

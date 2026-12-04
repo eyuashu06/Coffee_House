@@ -624,15 +624,15 @@ export default function PaymentModal({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between p-2.5 rounded-lg bg-surface-2 border border-[var(--border)]">
-                    <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-surface-2 border border-[var(--border)]">
+                    <div className="min-w-0">
                       <p className="text-[10px] text-[var(--muted)] uppercase tracking-wider">{t('Account / Mobile Number')}</p>
-                      <p className="font-mono text-base font-bold text-[var(--accent)] tracking-wider">{currentAccount.account_number}</p>
+                      <p className="font-mono text-sm sm:text-base font-bold text-[var(--accent)] tracking-wider break-all">{currentAccount.account_number}</p>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleCopyAccount(currentAccount.account_number)}
-                      className="px-3 py-1.5 text-xs font-bold rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90 active:scale-95 transition-all flex items-center gap-1 cursor-pointer shadow-sm"
+                      className="px-3 py-1.5 text-xs font-bold rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90 active:scale-95 transition-all flex items-center gap-1 cursor-pointer shadow-sm shrink-0"
                     >
                       <span className="material-symbols-outlined text-sm">{copied ? 'check' : 'content_copy'}</span>
                       {copied ? t('Copied!') : t('Copy')}
@@ -653,14 +653,14 @@ export default function PaymentModal({
 
               {/* Payment Proof: Choose between Code/Link OR File Upload */}
               <div className="pt-2 border-t border-[var(--border)]/60 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--text)] flex items-center gap-1.5">
                     <i className="ph ph-shield-check text-[15px] text-[var(--accent)]"></i>
                     <span>{language === 'am' ? 'የክፍያ ማረጋገጫ ዘዴ' : 'Payment Proof Method'}</span>
                     <span className="text-red-500">*</span>
                   </span>
 
-                  <div className="flex p-0.5 rounded-lg bg-surface-2 border border-[var(--border)] text-[11px] font-bold">
+                  <div className="flex self-start sm:self-auto p-0.5 rounded-lg bg-surface-2 border border-[var(--border)] text-[11px] font-bold">
                     <button
                       type="button"
                       onClick={() => setProofMode('CODE')}
@@ -875,7 +875,7 @@ export default function PaymentModal({
           <button
             type="submit"
             disabled={isSubmitting}
-            className="w-full py-3.5 px-6 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-xs uppercase tracking-wider hover:brightness-110 active:scale-95 transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            className="w-full py-3 px-4 sm:px-6 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-[11px] sm:text-xs uppercase tracking-wider leading-tight text-center hover:brightness-110 active:scale-95 transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             {isSubmitting ? (
               <span className="inline-block w-4 h-4 border-2 border-[var(--accent-contrast)] border-t-transparent rounded-full animate-spin" />

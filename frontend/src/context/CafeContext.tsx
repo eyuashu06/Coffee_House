@@ -12,8 +12,8 @@ export interface HomepageSlide {
 export const DEFAULT_HERO_SLIDES: HomepageSlide[] = [
   {
     src: '/images/ethiopian_ceremony.jpg',
-    alt: 'Traditional Ethiopian buna ceremony in Addis Ababa pouring from a clay jebena',
-    caption: 'The traditional buna ceremony, poured from a clay jebena.',
+    alt: 'Traditional Ethiopian coffee ceremony in Addis Ababa pouring from a clay jebena',
+    caption: 'The traditional coffee ceremony, poured from a clay jebena.',
   },
   {
     src: '/images/ethiopian_burger_cafe_1.jpg',
@@ -136,7 +136,7 @@ interface CafeContextType {
 const DEFAULT_SETTINGS: CafeSettings = {
   cafe_name: 'Buna Hub',
   tagline: 'Artisanal Reserve',
-  description: 'An Ethiopian coffee house in Piassa — ceremony buna, slow teas, and a kitchen that stays open late.',
+  description: 'An Ethiopian coffee house in Piassa — coffee ceremony, slow teas, and a kitchen that stays open late.',
   primary_phone: '+251 11 555 0148',
   contact_email: 'selam@bunahub.et',
   opening_hours: '7:00 AM – 9:00 PM',
@@ -175,7 +175,12 @@ export function CafeProvider({ children }: { children: React.ReactNode }) {
       if (resSettings && resSettings.ok) {
         const data = await resSettings.json();
         if (data && data.cafe_name) {
-          setSettings(data);
+          const normalizedDescription = typeof data.description === 'string'
+            ? data.description
+                .replace(/\bceremony buna\b/gi, 'coffee ceremony')
+                .replace(/\btraditional buna ceremony\b/gi, 'traditional coffee ceremony')
+            : data.description;
+          setSettings({ ...data, description: normalizedDescription });
         }
       }
 

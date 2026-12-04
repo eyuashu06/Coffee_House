@@ -13,6 +13,29 @@ export interface ReservationCalendarPickerProps {
 
 const WEEKDAYS_EN = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const WEEKDAYS_AM = ['እሁ', 'ሰኞ', 'ማክ', 'ረቡ', 'ሐሙ', 'ዓር', 'ቅዳ'];
+const WEEKDAYS_SHORT_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS_FULL_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEKDAYS_FULL_AM = ['እሁድ', 'ሰኞ', 'ማክሰኞ', 'ረቡዕ', 'ሐሙስ', 'ዓርብ', 'ቅዳሜ'];
+const MONTHS_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const MONTHS_SHORT_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_AM = [
+  'ጃንዋሪ', 'ፌብሩዋሪ', 'ማርች', 'ኤፕሪል', 'ሜይ', 'ጁን',
+  'ጁላይ', 'ኦገስት', 'ሴፕቴምበር', 'ኦክቶበር', 'ኖቬምበር', 'ዲሴምበር',
+];
+
+/** Format a YYYY-MM-DD (or ISO) date consistently with the calendar grid in English or Amharic. */
+export function formatReservationDateDisplay(dateOrIso: string, language: 'en' | 'am'): string {
+  const ymd = dateOrIso.includes('T') ? dateOrIso.split('T')[0] : dateOrIso;
+  const parsed = parseYMD(ymd);
+  if (!parsed) return '';
+  if (language === 'am') {
+    return `${WEEKDAYS_FULL_AM[parsed.getDay()]}፣ ${MONTHS_AM[parsed.getMonth()]} ${parsed.getDate()}፣ ${parsed.getFullYear()}`;
+  }
+  return `${WEEKDAYS_SHORT_EN[parsed.getDay()]}, ${MONTHS_SHORT_EN[parsed.getMonth()]} ${parsed.getDate()}, ${parsed.getFullYear()}`;
+}
 
 function toYMD(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -69,7 +92,7 @@ export default function ReservationCalendarPicker({
   onChange,
   maxDays = 28,
 }: ReservationCalendarPickerProps) {
-  const { t, language, locale } = useLanguage();
+  const { t, language } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -163,22 +186,14 @@ export default function ReservationCalendarPicker({
   };
 
   const displayDateValue = useMemo(() => {
-    const parsed = selectedDate ? parseYMD(selectedDate) : null;
-    if (!parsed) return '';
-    return parsed.toLocaleDateString(locale, {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-  }, [selectedDate, locale]);
+    if (!selectedDate) return '';
+    return formatReservationDateDisplay(selectedDate, language);
+  }, [selectedDate, language]);
 
   const monthHeading = useMemo(() => {
-    return new Date(viewMonth.year, viewMonth.month, 1).toLocaleDateString(locale, {
-      month: 'long',
-      year: 'numeric',
-    });
-  }, [viewMonth, locale]);
+    const monthName = language === 'am' ? MONTHS_AM[viewMonth.month] : MONTHS_EN[viewMonth.month];
+    return `${monthName} ${viewMonth.year}`;
+  }, [viewMonth, language]);
 
   const timeSlots = useMemo(() => buildTimeSlotsForDate(selectedDate), [selectedDate]);
   const availableTimeSlots = useMemo(() => timeSlots.filter((s) => !s.disabled), [timeSlots]);
@@ -224,21 +239,21 @@ export default function ReservationCalendarPicker({
           <div
             role="dialog"
             aria-label={t('Reservation calendar')}
-            className="absolute left-0 top-full mt-2 z-50 w-full min-w-[285px] max-w-[340px] rounded-[16px] bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow)] p-4 animate-fade-in"
+            className="absolute left-0 top-full mt-2 z-50 w-full sm:w-[336px] max-w-full sm:max-w-[calc(100vw-2rem)] rounded-[16px] bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow)] p-3 sm:p-4 animate-fade-in"
           >
             {/* Header: locked to valid months/year — no year switcher */}
-            <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-[var(--border)]">
+            <div className="flex items-center justify-between gap-2 mb-3 pb-2.5 border-b border-[var(--border)]">
               <button
                 type="button"
                 onClick={goPrevMonth}
                 disabled={!canGoPrevMonth}
                 aria-label={t('Previous month')}
-                className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
               >
                 <i className="ph ph-caret-left text-sm font-bold"></i>
               </button>
 
-              <span className="font-display text-[16px] font-bold text-[var(--text)] select-none">
+              <span className="font-display text-[15.5px] font-bold text-[var(--text)] select-none text-center truncate px-1">
                 {monthHeading}
               </span>
 
@@ -247,18 +262,20 @@ export default function ReservationCalendarPicker({
                 onClick={goNextMonth}
                 disabled={!canGoNextMonth}
                 aria-label={t('Next month')}
-                className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
               >
                 <i className="ph ph-caret-right text-sm font-bold"></i>
               </button>
             </div>
 
             {/* Weekday header row */}
-            <div className="grid grid-cols-7 gap-1 mb-1.5 text-center">
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5 mb-1.5 text-center">
               {weekdays.map((wd) => (
                 <div
                   key={wd}
-                  className="h-7 flex items-center justify-center text-[11.5px] font-semibold uppercase tracking-wider text-[var(--muted)] select-none"
+                  className={`h-7 flex items-center justify-center text-[11.5px] font-semibold text-[var(--muted)] select-none whitespace-nowrap ${
+                    language === 'am' ? '' : 'uppercase tracking-wider'
+                  }`}
                 >
                   {wd}
                 </div>
@@ -266,7 +283,7 @@ export default function ReservationCalendarPicker({
             </div>
 
             {/* Day cells */}
-            <div className="grid grid-cols-7 gap-1">
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
               {Array.from({ length: startWeekday }).map((_, idx) => (
                 <div key={`empty-${idx}`} className="h-9" />
               ))}
@@ -278,6 +295,10 @@ export default function ReservationCalendarPicker({
                 const isDisabled = cellDate < today || cellDate > maxDate;
                 const isToday = cellYmd === todayYmd;
                 const isSelected = cellYmd === selectedDate;
+                const cellAriaLabel =
+                  language === 'am'
+                    ? `${WEEKDAYS_FULL_AM[cellDate.getDay()]}፣ ${MONTHS_AM[cellDate.getMonth()]} ${dayNum}፣ ${cellDate.getFullYear()}`
+                    : `${WEEKDAYS_FULL_EN[cellDate.getDay()]}, ${MONTHS_EN[cellDate.getMonth()]} ${dayNum}, ${cellDate.getFullYear()}`;
 
                 return (
                   <button
@@ -285,12 +306,7 @@ export default function ReservationCalendarPicker({
                     type="button"
                     disabled={isDisabled}
                     onClick={() => handleSelectDay(dayNum)}
-                    aria-label={cellDate.toLocaleDateString(locale, {
-                      weekday: 'long',
-                      month: 'long',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
+                    aria-label={cellAriaLabel}
                     aria-pressed={isSelected}
                     className={`h-9 w-full rounded-[10px] text-[13.5px] font-medium transition-all flex items-center justify-center ${
                       isSelected
@@ -308,9 +324,9 @@ export default function ReservationCalendarPicker({
               })}
             </div>
 
-            <div className="mt-3 pt-2.5 border-t border-[var(--border)] flex items-center justify-between text-[11.5px] text-[var(--muted)]">
-              <span>{t('Bookings open up to 28 days ahead')}</span>
-              <span className="font-mono text-[var(--accent)] font-semibold">{viewMonth.year}</span>
+            <div className="mt-3 pt-2.5 border-t border-[var(--border)] flex items-center justify-between gap-3 text-[11.5px] text-[var(--muted)]">
+              <span className="leading-snug">{t('Bookings open up to 28 days ahead')}</span>
+              <span className="font-mono text-[var(--accent)] font-semibold shrink-0">{viewMonth.year}</span>
             </div>
           </div>
         )}
@@ -337,10 +353,7 @@ export default function ReservationCalendarPicker({
             {availableTimeSlots.map((slot) => {
               const std = formatStandardTime(slot.hour24, slot.minute);
               const eth = convertToEthiopianTime(slot.hour24, slot.minute);
-              const label =
-                language === 'am'
-                  ? `${eth.formattedAm} (${std})`
-                  : `${std} · ${eth.formattedEn}`;
+              const label = language === 'am' ? eth.formattedAm : std;
               return (
                 <option key={slot.value} value={slot.value}>
                   {label}

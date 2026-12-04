@@ -416,7 +416,7 @@ export default function CartDrawer({
         {/* Slide-over Drawer Panel */}
         <div className="relative w-full max-w-md bg-surface-2 h-full shadow-2xl flex flex-col justify-between z-10 border-l border-[var(--border)]">
           {/* Header */}
-          <div className="p-5 bg-surface-2 border-b border-[var(--border)] flex items-center justify-between">
+          <div className="p-4 sm:p-5 bg-surface-2 border-b border-[var(--border)] flex items-center justify-between">
             <div className="flex items-center gap-2 text-[var(--accent)]">
               <i className="ph ph-shopping-bag text-xl"></i>
               <h3 className="font-display text-lg font-bold text-[var(--text)]">{t('Your Cart')}</h3>
@@ -448,7 +448,7 @@ export default function CartDrawer({
           })()}
 
           {/* Content Body */}
-          <div className="flex-1 p-5 overflow-y-auto overscroll-contain space-y-4">
+          <div className="flex-1 p-4 sm:p-5 overflow-y-auto overscroll-contain space-y-3.5 sm:space-y-4">
             {orderSuccess ? (
                 <div className="text-center py-12 px-4 space-y-4">
                   <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto border border-emerald-500/40">
@@ -588,14 +588,14 @@ export default function CartDrawer({
               </div>
             ) : (
               cartItems.map((item, idx) => (
-                <div key={idx} className="flex items-center gap-3 p-3 rounded-xl bg-surface-2/60 border border-[var(--border)]/50">
+                <div key={idx} className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-xl bg-surface-2/60 border border-[var(--border)]/50">
                   <img
                     src={item.coffee.image_url || 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800'}
                     alt={tItem(item.coffee.name)}
                     onError={(e) => {
                       (e.currentTarget as HTMLImageElement).src = 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800';
                     }}
-                    className="w-14 h-14 rounded-lg object-cover flex-shrink-0"
+                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-lg object-cover flex-shrink-0"
                   />
                   <div className="flex-1 min-w-0">
                     <h4 className="font-display text-sm font-semibold text-[var(--text)] truncate">{tItem(item.coffee.name)}</h4>
@@ -621,7 +621,7 @@ export default function CartDrawer({
                   </div>
 
                   {/* Quantity Controller */}
-                  <div className="flex items-center gap-2 bg-surface-2 px-2 py-1 rounded-lg border border-[var(--border)]/50">
+                  <div className="flex items-center gap-1.5 sm:gap-2 bg-surface-2 px-1.5 sm:px-2 py-1 rounded-lg border border-[var(--border)]/50 shrink-0">
                     <button 
                       onClick={() => onUpdateQty(idx, -1)}
                       className="w-5 h-5 rounded bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-xs font-bold hover:text-[var(--accent)] text-[var(--text)]"
@@ -729,7 +729,7 @@ export default function CartDrawer({
                     </p>
                   </div>
                 ) : (
-                  <div className="p-2.5 rounded-xl bg-[var(--accent-soft)]/20 border border-[var(--accent)]/30 flex items-center justify-between text-xs">
+                  <div className="p-2.5 rounded-xl bg-[var(--accent-soft)]/20 border border-[var(--accent)]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 text-[var(--text)] min-w-0">
                       <i className="ph ph-shield-check text-base text-[var(--accent)] shrink-0"></i>
                       <div className="min-w-0">
@@ -740,7 +740,7 @@ export default function CartDrawer({
                       </div>
                     </div>
                     {!user.phone && (
-                      <div className="shrink-0 w-40">
+                      <div className="shrink-0 w-full sm:w-40">
                         <div className="flex items-center rounded-lg bg-surface border border-[var(--border)] overflow-hidden">
                           <span className="px-1.5 text-[10px] text-[var(--muted)] select-none shrink-0">+251</span>
                           <input
@@ -785,14 +785,14 @@ export default function CartDrawer({
                         type="button"
                         onClick={() => setOrderType(option.value)}
                         aria-pressed={orderType === option.value}
-                        className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-full border text-[10px] sm:text-[10.5px] font-semibold leading-tight text-center break-words transition-all cursor-pointer ${
+                        className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-full border text-[11px] font-semibold leading-none transition-all cursor-pointer ${
                           orderType === option.value
                             ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] shadow-sm'
                             : 'bg-surface text-[var(--muted)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
                         }`}
                       >
-                        <i className={`ph ${option.icon} text-sm shrink-0`}></i>
-                        <span className="whitespace-normal">{option.label}</span>
+                        <i className={`ph ${option.icon} text-[13px] shrink-0`}></i>
+                        <span className="whitespace-nowrap">{option.label}</span>
                       </button>
                     ))}
                   </div>
@@ -854,7 +854,7 @@ export default function CartDrawer({
 
           {/* Sticky Bottom Checkout Footer: Total & Pay to Order Button */}
           {cartItems.length > 0 && !orderSuccess && (
-            <div className="p-4 sm:p-5 bg-surface-2/95 backdrop-blur-md border-t border-[var(--border)] shrink-0 space-y-3 shadow-[0_-8px_20px_rgba(0,0,0,0.15)] z-20">
+            <div className="p-4 sm:p-5 pb-[max(1rem,env(safe-area-inset-bottom))] bg-surface-2/95 backdrop-blur-md border-t border-[var(--border)] shrink-0 space-y-3 shadow-[0_-8px_20px_rgba(0,0,0,0.15)] z-20">
               {codePromoEvents.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex gap-1.5">

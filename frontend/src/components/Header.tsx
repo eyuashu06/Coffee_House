@@ -54,7 +54,7 @@ export default function Header({ cartCount, onOpenCart, onOpenSommelier }: Heade
             {/* Cart Drawer Trigger */}
             <button
               onClick={onOpenCart}
-              aria-label="Shopping Cart"
+              aria-label={t('Shopping Cart')}
               className="relative w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center rounded-full text-[var(--muted)] hover:text-[var(--accent)] transition-colors bg-surface-container/60 border border-white/5 shrink-0"
             >
               <span className="material-symbols-outlined text-[19px] sm:text-[22px]">shopping_bag</span>

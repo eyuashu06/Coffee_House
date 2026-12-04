@@ -37,7 +37,7 @@ const CATEGORIES = [
 ];
 
 export default function MenuSection({ coffees, onAddToCart }: MenuSectionProps) {
-  const { t, tItem, tItemDescription } = useLanguage();
+  const { t, tItem, tItemDescription, language } = useLanguage();
   const [activeCategory, setActiveCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOptions, setSelectedOptions] = useState<{ [key: number]: { temp: string; milk: string } }>({});
@@ -164,7 +164,7 @@ export default function MenuSection({ coffees, onAddToCart }: MenuSectionProps) 
                   {/* Signature Badge */}
                   {item.is_signature && (
                     <div className="absolute bottom-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-primary-container/80 backdrop-blur-md border border-primary/20">
-                      <span className="text-[10px] text-primary tracking-wider uppercase font-bold">Signature</span>
+                      <span className="text-[10px] text-primary tracking-wider uppercase font-bold">{t('Signature')}</span>
                     </div>
                   )}
                 </div>
@@ -175,7 +175,7 @@ export default function MenuSection({ coffees, onAddToCart }: MenuSectionProps) 
                     <h3 className="font-headline text-lg text-[var(--text)] font-semibold">{tItem(item.name)}</h3>
                     <p className="text-xs text-outline mt-1 leading-relaxed">{tItemDescription(item.description)}</p>
                   </div>
-                  <span className="font-headline text-lg text-secondary font-bold whitespace-nowrap">{Number(item.price).toFixed(2)} ETB</span>
+                  <span className="font-headline text-lg text-secondary font-bold whitespace-nowrap">{Number(item.price).toFixed(2)} {language === 'am' ? 'ብር' : 'ETB'}</span>
                 </div>
 
                 {/* Tasting Notes / Tags Chips */}
@@ -242,7 +242,7 @@ export default function MenuSection({ coffees, onAddToCart }: MenuSectionProps) 
                   className="px-4 py-2 rounded-full bg-secondary hover:bg-tertiary-fixed text-on-secondary font-semibold text-xs transition-all shadow-md active:scale-95 flex items-center gap-1"
                 >
                   <span className="material-symbols-outlined text-sm">add</span>
-                  <span>{t('Add to Order')}</span>
+                  <span>{t('Add to Cart')}</span>
                 </button>
               </div>
             </article>

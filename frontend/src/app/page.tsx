@@ -17,10 +17,11 @@ import { apiFetch } from '../lib/api';
 import { useCart, readLocalCart, saveLocalCart, clearLocalCart } from '../lib/cart';
 import Link from 'next/link';
 import EthiopianPhoneInput, { extractEthiopianDigits } from '../components/EthiopianPhoneInput';
-import ReservationCalendarPicker from '../components/ReservationCalendarPicker';
+import ReservationCalendarPicker, { formatReservationDateDisplay } from '../components/ReservationCalendarPicker';
 import PhoneVerificationModal from '../components/PhoneVerificationModal';
 import {
-    formatEthiopianTime,
+    formatTimeForLanguage,
+    formatDateTimeForLanguage,
     formatOpeningHoursDisplay,
     formatCeremonyTimeDisplay,
     isWithinEthiopianOperatingHours,
@@ -384,8 +385,8 @@ export default function Home() {
     // Staff can browse the customer storefront freely, and access the manager
     // dashboard anytime from the profile dropdown or via /manager.
 
-    // On sign-in the guest's local cart is merged into the account cart, so nothing
-    // that was in the basket disappears. Runs on every transition into "signed in".
+    // On sign-in clear any leftover guest cart instead of auto-merging it, so a
+    // customer account never receives items the user did not add while signed in.
     useEffect(() => {
         if (isSignedIn) {
             void syncGuestCart().then(() => setGuestCart([]));
@@ -855,9 +856,7 @@ export default function Home() {
     const handleClearCart = () => {
         clearLocalCart();
         setGuestCart([]);
-        if (isSignedIn) {
-            void clearServerCart();
-        }
+        void clearServerCart();
     };
 
     const birr = language === 'am' ? 'ብር' : 'Br';
@@ -988,7 +987,7 @@ export default function Home() {
                                 ))}
                             </h1>
                             <p className="mt-4 text-[15px] sm:text-[17px] lg:text-[19px] leading-relaxed text-[var(--muted)] max-w-[46ch]">
-                                {t(cafeSettings.description || 'Artisanal Ethiopian single origins, handcrafted roasts, and traditional buna ceremony in the heart of Addis Ababa.')}
+                                {t(cafeSettings.description || 'Artisanal Ethiopian single origins, handcrafted roasts, and traditional coffee ceremony in the heart of Addis Ababa.')}
                             </p>
                             <div className="mt-7 flex flex-wrap items-center gap-3">
                                 <a href="#menu" className="h-12 px-7 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[15px] sm:text-[16px] font-semibold flex items-center gap-2 hover:brightness-110 transition-all shadow-[var(--shadow)]">{t('View the Menu')} <i className="ph ph-arrow-down text-[15px]"></i></a>
@@ -1006,36 +1005,36 @@ export default function Home() {
 
                     {/* quick links — 2-up on phones, full row from sm up */}
                     <div className="max-w-[1360px] mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 mt-8">
-                        <a href="#visit" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3 px-4 hover:border-[var(--accent)] transition-colors">
-                            <span className="text-[var(--accent)] text-[22px]"><i className="ph ph-calendar-check"></i></span>
-                            <span><span className="block text-[14px] sm:text-[15px] font-semibold leading-tight">{t('Book')}</span><span className="block text-[12px] sm:text-[12.5px] text-[var(--muted)]">{t('save a stool')}</span></span>
+                        <a href="#visit" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 hover:border-[var(--accent)] transition-colors min-w-0">
+                            <span className="text-[var(--accent)] text-[20px] sm:text-[22px] shrink-0"><i className="ph ph-calendar-check"></i></span>
+                            <span className="min-w-0"><span className="block text-[13.5px] sm:text-[15px] font-semibold leading-tight truncate">{t('Book')}</span><span className="block text-[11.5px] sm:text-[12.5px] text-[var(--muted)] truncate">{t('save a stool')}</span></span>
                         </a>
-                        <a href="#menu" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3 px-4 hover:border-[var(--accent)] transition-colors">
-                            <span className="text-[var(--accent)] text-[22px]"><i className="ph ph-book-open"></i></span>
-                            <span><span className="block text-[14px] sm:text-[15px] font-semibold leading-tight">{t('Menu')}</span><span className="block text-[12px] sm:text-[12.5px] text-[var(--muted)]">{t('buna, teas & bites')}</span></span>
+                        <a href="#menu" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 hover:border-[var(--accent)] transition-colors min-w-0">
+                            <span className="text-[var(--accent)] text-[20px] sm:text-[22px] shrink-0"><i className="ph ph-book-open"></i></span>
+                            <span className="min-w-0"><span className="block text-[13.5px] sm:text-[15px] font-semibold leading-tight truncate">{t('Menu')}</span><span className="block text-[11.5px] sm:text-[12.5px] text-[var(--muted)] truncate">{t('coffee, teas & bites')}</span></span>
                         </a>
-                        <a href="#story" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3 px-4 hover:border-[var(--accent)] transition-colors">
-                            <span className="text-[var(--accent)] text-[22px]"><i className="ph ph-scroll"></i></span>
-                            <span><span className="block text-[14px] sm:text-[15px] font-semibold leading-tight">{t('Story')}</span><span className="block text-[12px] sm:text-[12.5px] text-[var(--muted)]">{t("from Kaldi's hills")}</span></span>
+                        <a href="#story" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 hover:border-[var(--accent)] transition-colors min-w-0">
+                            <span className="text-[var(--accent)] text-[20px] sm:text-[22px] shrink-0"><i className="ph ph-scroll"></i></span>
+                            <span className="min-w-0"><span className="block text-[13.5px] sm:text-[15px] font-semibold leading-tight truncate">{t('Story')}</span><span className="block text-[11.5px] sm:text-[12.5px] text-[var(--muted)] truncate">{t("from Kaldi's hills")}</span></span>
                         </a>
                         {isStaff ? (
-                            <Link href="/manager" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] flex items-center gap-3 px-4 hover:brightness-110 transition-all font-semibold">
-                                <span className="text-[var(--accent)] text-[22px]"><i className="ph ph-gauge"></i></span>
-                                <span><span className="block text-[14px] sm:text-[15px] font-bold leading-tight">{t('Dashboard')}</span><span className="block text-[12px] sm:text-[12.5px] opacity-80">{t('admin & orders')}</span></span>
+                            <Link href="/manager" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 hover:brightness-110 transition-all font-semibold min-w-0">
+                                <span className="text-[var(--accent)] text-[20px] sm:text-[22px] shrink-0"><i className="ph ph-gauge"></i></span>
+                                <span className="min-w-0"><span className="block text-[13.5px] sm:text-[15px] font-bold leading-tight truncate">{t('Dashboard')}</span><span className="block text-[11.5px] sm:text-[12.5px] opacity-80 truncate">{t('admin & orders')}</span></span>
                             </Link>
                         ) : user ? (
-                            <Link href="/account?tab=orders" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3 px-4 hover:border-[var(--accent)] transition-colors">
-                                <span className="text-[var(--accent)] text-[22px]"><i className="ph ph-receipt"></i></span>
-                                <span><span className="block text-[14px] sm:text-[15px] font-semibold leading-tight">{t('My Orders')}</span><span className="block text-[12px] sm:text-[12.5px] text-[var(--muted)]">{t('track & reorder')}</span></span>
+                            <Link href="/account?tab=orders" className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 hover:border-[var(--accent)] transition-colors min-w-0">
+                                <span className="text-[var(--accent)] text-[20px] sm:text-[22px] shrink-0"><i className="ph ph-receipt"></i></span>
+                                <span className="min-w-0"><span className="block text-[13.5px] sm:text-[15px] font-semibold leading-tight truncate">{t('My Orders')}</span><span className="block text-[11.5px] sm:text-[12.5px] text-[var(--muted)] truncate">{t('track & reorder')}</span></span>
                             </Link>
                         ) : (
                             <button
                                 type="button"
                                 onClick={() => { setInitialAuthMode('LOGIN'); setIsAuthModalOpen(true); }}
-                                className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3 px-4 hover:border-[var(--accent)] transition-colors text-left cursor-pointer"
+                                className="h-auto sm:h-16 py-3 sm:py-0 rounded-[14px] bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 hover:border-[var(--accent)] transition-colors text-left cursor-pointer min-w-0"
                             >
-                                <span className="text-[var(--accent)] text-[22px]"><i className="ph ph-user-circle"></i></span>
-                                <span><span className="block text-[14px] sm:text-[15px] font-semibold leading-tight">{t('Sign In / Join')}</span><span className="block text-[12px] sm:text-[12.5px] text-[var(--muted)]">{t('orders & profile')}</span></span>
+                                <span className="text-[var(--accent)] text-[20px] sm:text-[22px] shrink-0"><i className="ph ph-user-circle"></i></span>
+                                <span className="min-w-0"><span className="block text-[13.5px] sm:text-[15px] font-semibold leading-tight truncate">{t('Sign In / Sign Up')}</span><span className="block text-[11.5px] sm:text-[12.5px] text-[var(--muted)] truncate">{t('orders & profile')}</span></span>
                             </button>
                         )}
                     </div>
@@ -1154,9 +1153,9 @@ export default function Home() {
                             <Reveal className="mt-14">
                                 <blockquote className="linen-sheet bg-[var(--surface)] border border-[var(--border)] px-6 sm:px-10 py-9">
                                     <p className="font-display italic text-[24px] sm:text-[27px] leading-[1.35]">
-                                        {language === 'am' ? '«ኑ ቡና እንጠጣ!»' : '“Nu buna enteta!”'}
+                                        {language === 'am' ? '«ኑ ቡና እንጠጣ!»' : '“Come, let’s drink coffee!”'}
                                         <span className="block mt-3 not-italic font-body text-[15px] text-[var(--muted)]">
-                                            {t('— “Come, let’s drink coffee!” The first hospitality offered to a guest, a celebration of love and friendship never rushed through.')}
+                                            {t('— Traditional Ethiopian hospitality offered to every guest, a celebration of warmth and friendship never rushed through.')}
                                         </span>
                                     </p>
                                 </blockquote>
@@ -1448,7 +1447,7 @@ export default function Home() {
                             <Reveal>
                                 <div className="grid lg:grid-cols-[260px_1fr] xl:grid-cols-[260px_1fr_340px] rounded-[18px] overflow-hidden border border-[var(--border)] shadow-[var(--shadow)]">
                                     <aside className="bg-[var(--surface-2)] px-5 sm:px-7 py-8 border-b lg:border-b-0 lg:border-r border-[var(--border)]">
-                                        <div className={`flex items-center gap-2 text-[14px] ${isOpenNow ? 'text-[var(--gold)]' : 'text-red-400'}`} suppressHydrationWarning>
+                                        <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] sm:text-[14px] ${isOpenNow ? 'text-[var(--gold)]' : 'text-red-400'}`} suppressHydrationWarning>
                                             <span className={`w-2 h-2 rounded-full shrink-0 ${isOpenNow ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`}></span>
                                             <span>{isOpenNow ? t('Open now') : (language === 'am' ? 'በአሁኑ ሰዓት ዝግ ነው' : 'Closed now')}</span>
                                             <span>·</span>
@@ -1464,11 +1463,11 @@ export default function Home() {
                                                 {language === 'am' ? 'የኢትዮጵያ ሰዓት አቆጣጠር' : 'Standard time (EAT)'}
                                             </span>
                                         </div>
-                                        <dl className="mt-4 space-y-2.5 text-[15px]" suppressHydrationWarning>
-                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Mon – Thu')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 3:00' : '7:00 AM – 9:00 PM'}</dd></div>
-                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Friday')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 4:00' : '7:00 AM – 10:00 PM'}</dd></div>
-                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Saturday')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 4:00' : '7:00 AM – 10:00 PM'}</dd></div>
-                                            <div className="flex justify-between gap-3"><dt className="text-[var(--muted)]">{t('Sunday')}</dt><dd className="font-mono">{language === 'am' ? 'ከጠዋቱ 2:00 – ከምሽቱ 3:00' : '8:00 AM – 9:00 PM'}</dd></div>
+                                        <dl className="mt-4 space-y-2.5 text-[14.5px] sm:text-[15px]" suppressHydrationWarning>
+                                            <div className="flex items-baseline justify-between gap-3"><dt className="text-[var(--muted)] shrink-0">{t('Mon – Thu')}</dt><dd className="font-mono text-right">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 3:00' : '7:00 AM – 9:00 PM'}</dd></div>
+                                            <div className="flex items-baseline justify-between gap-3"><dt className="text-[var(--muted)] shrink-0">{t('Friday')}</dt><dd className="font-mono text-right">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 4:00' : '7:00 AM – 10:00 PM'}</dd></div>
+                                            <div className="flex items-baseline justify-between gap-3"><dt className="text-[var(--muted)] shrink-0">{t('Saturday')}</dt><dd className="font-mono text-right">{language === 'am' ? 'ከጠዋቱ 1:00 – ከምሽቱ 4:00' : '7:00 AM – 10:00 PM'}</dd></div>
+                                            <div className="flex items-baseline justify-between gap-3"><dt className="text-[var(--muted)] shrink-0">{t('Sunday')}</dt><dd className="font-mono text-right">{language === 'am' ? 'ከጠዋቱ 2:00 – ከምሽቱ 3:00' : '8:00 AM – 9:00 PM'}</dd></div>
                                         </dl>
                                         <p className="mt-5 text-[14px] italic text-[var(--muted)]" suppressHydrationWarning>
                                             {language === 'am'
@@ -1586,38 +1585,35 @@ export default function Home() {
                                                 <p className="mt-1.5 text-[12px] text-[var(--muted)]">
                                                     {t('Bookings open up to 28 days ahead')}
                                                 </p>
-                                                {bookingData.date_time && (
-                                                    <div className="mt-2.5 p-3 rounded-[12px] bg-[var(--surface-2,var(--surface))] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px]">
-                                                        <div className="flex items-center gap-2 text-[var(--text)]">
-                                                            <i className="ph ph-calendar-check text-[var(--accent)] text-[16px]"></i>
-                                                            <span className="font-semibold">
-                                                                {new Date(bookingData.date_time).toLocaleString(locale, {
-                                                                    weekday: 'short',
-                                                                    month: 'short',
-                                                                    day: 'numeric',
-                                                                    year: 'numeric',
-                                                                    hour: 'numeric',
-                                                                    minute: '2-digit',
-                                                                })}
-                                                            </span>
+                                                {bookingData.date_time && (() => {
+                                                    const dateLabel = formatReservationDateDisplay(bookingData.date_time, language);
+                                                    const timeLabel = formatTimeForLanguage(bookingData.date_time, language);
+                                                    return (
+                                                        <div className="mt-2.5 p-3 rounded-[12px] bg-[var(--surface-2,var(--surface))] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px]">
+                                                            <div className="flex items-center gap-2 text-[var(--text)] min-w-0">
+                                                                <i className="ph ph-calendar-check text-[var(--accent)] text-[16px] shrink-0"></i>
+                                                                <span className="font-semibold">{dateLabel}</span>
+                                                            </div>
+                                                            {timeLabel && (
+                                                                <div className="flex items-center gap-1.5 text-[var(--gold)] font-medium shrink-0">
+                                                                    <i className="ph ph-clock text-[14px] shrink-0"></i>
+                                                                    <span>{timeLabel}</span>
+                                                                </div>
+                                                            )}
                                                         </div>
-                                                        <div className="flex items-center gap-1.5 text-[var(--gold)] font-medium">
-                                                            <i className="ph ph-clock text-[14px]"></i>
-                                                            <span>{t('Ethiopian time:')} {formatEthiopianTime(bookingData.date_time, language)}</span>
-                                                        </div>
-                                                    </div>
-                                                )}
+                                                    );
+                                                })()}
                                             </div>
                                             <div className="sm:col-span-2 flex flex-col gap-3 pt-1">
                                                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                                                    <button id="bk-btn" type="submit" disabled={bookingStatus === 'LOADING' || isSendingReservationOtp} className="h-12 px-8 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[16px] font-semibold hover:brightness-110 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+                                                    <button id="bk-btn" type="submit" disabled={bookingStatus === 'LOADING' || isSendingReservationOtp} className="w-full sm:w-auto min-h-[48px] h-auto py-2.5 px-7 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[15px] font-semibold hover:brightness-110 transition-all flex items-center justify-center gap-2 sm:whitespace-nowrap shrink-0 text-center leading-snug cursor-pointer disabled:opacity-50">
                                                         {isSendingReservationOtp
                                                             ? t('Sending verification code...')
                                                             : bookingStatus === 'LOADING'
                                                             ? t('Booking your table...')
-                                                            : t('Book a table')}
+                                                            : t('Book a Table')}
                                                     </button>
-                                                    <p id="bk-note" className="text-[13.5px] italic text-[var(--muted)]">
+                                                    <p id="bk-note" className="flex-1 min-w-0 text-[13.5px] italic text-[var(--muted)] leading-snug">
                                                         {!user
                                                             ? t('Phone OTP verification required before booking is placed.')
                                                             : t('No deposit — we hold your table for 20 minutes.')}
@@ -1695,7 +1691,7 @@ export default function Home() {
                                     <span className="font-display text-[23px]">{t(cafeSettings.cafe_name || 'Buna Hub')}</span>
                                 </div>
                                 <p className="mt-4 text-[15px] leading-relaxed text-[var(--muted)] max-w-[34ch]">
-                                    {t(cafeSettings.description || 'An Ethiopian coffee house in Piassa — ceremony buna, slow teas, and a kitchen that stays open late.')}
+                                    {t(cafeSettings.description || 'An Ethiopian coffee house in Piassa — coffee ceremony, slow teas, and a kitchen that stays open late.')}
                                 </p>
                                 <div className="mt-5 flex items-center gap-3 text-[var(--muted)]">
                                     <a href="#" aria-label="Instagram" className="w-9 h-9 rounded-full border border-[var(--border)] flex items-center justify-center text-[17px] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"><i className="ph ph-instagram-logo"></i></a>
@@ -1888,7 +1884,7 @@ export default function Home() {
                                                     ? t('Paid')
                                                     : t('Awaiting Payment')}
                                                 {' · '}
-                                                {new Date(trackDetails.order.created_at).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                                                {formatDateTimeForLanguage(trackDetails.order.created_at, language)}
                                             </p>
                                         </div>
                                         {trackLink && (
@@ -1926,14 +1922,7 @@ export default function Home() {
                                                 <span>{trackDetails.reservation.party_size} {t(trackDetails.reservation.party_size === 1 ? 'guest' : 'guests')}</span>
                                             </p>
                                             <p className="text-[var(--text)] font-medium">
-                                                {new Date(trackDetails.reservation.date_time).toLocaleString(locale, {
-                                                    month: 'short',
-                                                    day: 'numeric',
-                                                    hour: 'numeric',
-                                                    minute: '2-digit',
-                                                })}
-                                                {' · '}
-                                                <span className="text-[var(--gold)]">🇪🇹 {formatEthiopianTime(trackDetails.reservation.date_time, language)}</span>
+                                                {formatDateTimeForLanguage(trackDetails.reservation.date_time, language)}
                                             </p>
                                             {trackDetails.reservation.contact_phone && (
                                                 <p className="text-[11.5px] font-mono">{trackDetails.reservation.contact_phone}</p>
@@ -1980,7 +1969,7 @@ export default function Home() {
                             </div>
                         </div>
                         <div className="mt-14 pt-6 border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-2 text-[13.5px] text-[var(--muted)]">
-                            <span>© 2026 {t(cafeSettings.cafe_name || 'Buna Hub')} · {t('Buna tetu — come, drink coffee')}</span>
+                            <span>© 2026 {t(cafeSettings.cafe_name || 'Buna Hub')} · {t('Come, drink coffee')}</span>
                             <span>{t('Photography: Pexels & Unsplash contributors')}</span>
                         </div>
                     </div>
