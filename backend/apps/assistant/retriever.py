@@ -129,32 +129,47 @@ def _hits(token, keywords):
 
 # ── Transliterated Amharic (Amglish) vocabulary ───────────────────────
 
-TRANSLITERATED_AMHARIC_WORDS = {
-    # Greetings & politeness
-    'selam', 'selamta', 'selamno', 'selamnesh', 'selamneh', 'selamnachehu', 'selamnachu',
+STRONG_TRANSLITERATED_AMHARIC_WORDS = {
+    # Greetings & politeness (excluding 'selam' alone when used as a person's name in English)
+    'selamta', 'selamno', 'selamnesh', 'selamneh', 'selamnachehu', 'selamnachu',
     'tadiya', 'tadiyas', 'kemey', 'kemeyelkum', 'endet', 'endiet', 'endemin', 'dehina', 'dehna',
     'tena', 'tenayistilign', 'tenayistilin', 'ameseginalew', 'ameseginalehu', 'ameseginalehugn',
     'amesegnalew', 'amesegnalehu', 'amesegenalehu', 'amesegnalehugn', 'eshi', 'ishi', 'betam',
     'ezaw', 'enazalen', 'endersalen',
-    # Interrogatives & pronouns
-    'min', 'men', 'minden', 'mindin', 'minder', 'mindenew', 'mindinew', 'menew', 'minew',
-    'sint', 'sintu', 'sintnew', 'sintinew', 'yet', 'yetew', 'yetnew', 'man', 'manew', 'lemin',
+    # Interrogatives & pronouns (excluding English words like 'man')
+    'minden', 'mindin', 'minder', 'mindenew', 'mindinew', 'menew', 'minew',
+    'sint', 'sintu', 'sintnew', 'sintinew', 'yetew', 'yetnew', 'manew', 'lemin',
     'yene', 'ante', 'anchi', 'innante', 'enante', 'egna', 'erso', 'issu', 'issua',
-    # Copula, existence & verbs
-    'new', 'naw', 'nat', 'nech', 'nachehu', 'nachu', 'nen', 'neber', 'nebere', 'nabar',
-    'ale', 'alle', 'alew', 'aleh', 'alesh', 'alachu', 'alachehu', 'alachun', 'alewum', 'yelem',
+    # Copula, existence & verbs (excluding English words like 'are', 'new', 'ale')
+    'naw', 'nat', 'nech', 'nachehu', 'nachu', 'nen', 'neber', 'nebere', 'nabar',
+    'alle', 'alew', 'aleh', 'alesh', 'alachu', 'alachehu', 'alachun', 'alewum', 'yelem',
     'feleku', 'felegi', 'felegie', 'felegu', 'felaghu', 'felge', 'efelegalehu', 'efelegalo', 'ifelegalehu',
     'asayegn', 'asayugn', 'asayun', 'nageregn', 'negerugn', 'nagerugn', 'astawisegn', 'sertu',
     'megezat', 'magegnot', 'litredugn', 'litredagn', 'mitredugn', 'masyaz', 'asyaz', 'meyaz', 'mazaz',
     'azezku', 'tizaz', 'tizaze', 'tizazen', 'ametalign', 'asgebalign', 'tekelbelugn',
-    'marte', 'konjo', 'tiru', 'gobez', 'ere', 'are', 'ayzo', 'ayzosh', 'ayzoch',
-    # Time, date & party words
-    'nege', 'zare', 'seat', 'sehat', 'sewoch', 'sew', 'botawn', 'yazklign', 'yazilign',
-    # Cafe & Ethiopian culture nouns
-    'buna', 'bunaw', 'dabo', 'dabow', 'shai', 'shay', 'megeb', 'megeboch', 'migib', 'migiboch',
-    'metet', 'metetoch', 'waga', 'wagaw', 'waha', 'wuha', 'bota', 'adrashe', 'adrasha', 'adrashachu',
-    'kift', 'zig', 'tibs', 'doro', 'korma', 'injera', 'firfir', 'berbere',
-    'jebena', 'sini', 'abol', 'tona', 'baraka', 'tarik', 'tarikachehu', 'tarikachu', 'trapeza',
+    'marte', 'konjo', 'tiru', 'gobez', 'ayzo', 'ayzosh', 'ayzoch',
+    # Time, date & party words (excluding English 'seat')
+    'nege', 'zare', 'sehat', 'sewoch', 'botawn', 'yazklign', 'yazilign', 'lehulet',
+    # Cafe Amharic words (unambiguously Amharic)
+    'megeb', 'megeboch', 'migib', 'migiboch', 'metet', 'metetoch',
+    'waga', 'wagaw', 'waha', 'wuha', 'bota', 'adrashe', 'adrasha', 'adrashachu',
+    'kift', 'zig', 'tarik', 'tarikachehu', 'tarikachu', 'trapeza',
+}
+
+TRANSLITERATED_AMHARIC_WORDS = STRONG_TRANSLITERATED_AMHARIC_WORDS
+
+ENGLISH_DETECTION_WORDS = {
+    'the', 'a', 'an', 'is', 'are', 'was', 'were', 'am', 'be', 'been',
+    'what', 'which', 'who', 'where', 'when', 'why', 'how', 'much', 'many',
+    'do', 'does', 'did', 'can', 'could', 'would', 'should', 'will',
+    'have', 'has', 'had', 'you', 'your', 'me', 'my', 'i', 'we', 'our',
+    'they', 'it', 'its', 'this', 'that', 'for', 'of', 'to', 'in', 'on',
+    'at', 'from', 'with', 'about', 'show', 'tell', 'give', 'want', 'need',
+    'like', 'order', 'reserve', 'book', 'booking', 'table', 'menu', 'price',
+    'prices', 'cost', 'drink', 'drinks', 'food', 'coffee', 'tea', 'hours',
+    'open', 'close', 'closed', 'available', 'availability', 'please',
+    'thanks', 'thank', 'hello', 'hi', 'hey', 'tomorrow', 'today', 'name',
+    'people', 'guests', 'status', 'cancel', 'check', 'new', 'seat', 'man',
 }
 
 
@@ -163,25 +178,33 @@ def is_transliterated_amharic(text):
     tokens = tokenize(text)
     if not tokens:
         return False
-    hits = 0
+    strong_hits = 0
+    en_hits = 0
     for tok in tokens:
-        if tok in TRANSLITERATED_AMHARIC_WORDS:
-            hits += 1
+        if tok in ENGLISH_DETECTION_WORDS:
+            en_hits += 1
+        if tok in STRONG_TRANSLITERATED_AMHARIC_WORDS:
+            strong_hits += 1
             continue
-        for kw in TRANSLITERATED_AMHARIC_WORDS:
+        for kw in STRONG_TRANSLITERATED_AMHARIC_WORDS:
             if len(kw) >= 4 and len(tok) >= 4 and tok.startswith(kw[:4]):
                 if (tok.startswith('tarik') or tok.startswith('feleg') or tok.startswith('asay') or
-                        tok.startswith('alach') or tok.startswith('nach') or tok.startswith('selam')):
-                    hits += 1
+                        tok.startswith('alach') or tok.startswith('nach')):
+                    strong_hits += 1
                     break
-    return hits >= 1
+    if tokens == ['selam']:
+        return True
+    if strong_hits >= 1 and en_hits == 0:
+        return True
+    return strong_hits >= 2 and strong_hits > en_hits
 
 
 # ── Intent detection ──────────────────────────────────────────────────
 
-def detect_language(text):
+def detect_language(text, default_language='en'):
+    base = 'am' if default_language == 'am' else 'en'
     if not text:
-        return 'en'
+        return base
     amharic = len([c for c in text if 'ሀ' <= c <= '፿'])
     latin = len([c for c in text if c.isascii() and c.isalpha()])
     if amharic > latin and amharic >= 2:
@@ -192,14 +215,75 @@ def detect_language(text):
         return 'am'
     if is_transliterated_amharic(text):
         return 'am'
-    return 'en'
+    tokens = tokenize(text)
+    if any(tok in ENGLISH_DETECTION_WORDS for tok in tokens):
+        return 'en'
+    return base
+
+
+DOMAIN_SCOPE_HINTS = {
+    'buna', 'coffee', 'hub', 'house', 'cafe', 'espresso', 'latte', 'cappuccino', 'mocha',
+    'tea', 'shai', 'shay', 'chai', 'hibiscus', 'mint', 'ginger', 'cold brew',
+    'burger', 'pizza', 'shawarma', 'wrap', 'sandwich', 'fries', 'wings', 'nachos', 'hot dog',
+    'croissant', 'tiramisu', 'pastry', 'bakery', 'cake', 'dabo', 'water', 'ambo', 'soda', 'cola', 'fanta', 'sprite',
+    'menu', 'food', 'drink', 'drinks', 'beverage', 'eat', 'meal', 'snack', 'vegetarian', 'vegan',
+    'price', 'cost', 'etb', 'birr', 'cheap', 'cheapest', 'expensive', 'available', 'availability',
+    'order', 'cart', 'delivery', 'pickup', 'dine', 'pay', 'payment', 'chapa', 'telebirr', 'cbe', 'cash',
+    'reserve', 'reservation', 'book', 'booking', 'table', 'guest', 'guests', 'party', 'people',
+    'open', 'close', 'closed', 'hours', 'hour', 'time', 'ceremony', 'jebena', 'sini', 'abol', 'tona', 'baraka',
+    'location', 'address', 'where', 'piassa', 'bole', 'addis', 'phone', 'call', 'contact', 'email',
+    'track', 'status', 'cancel', 'hello', 'hi', 'hey', 'thanks', 'thank', 'help', 'recommend', 'suggest',
+    'ቡና', 'ሀብ', 'ሁብ', 'ካፌ', 'ሜኑ', 'ምግብ', 'መጠጥ', 'ሻይ', 'በርገር', 'ፒዛ', 'ሸዋርማ', 'ሳንድዊች',
+    'ውሃ', 'ኬክ', 'ዋጋ', 'ስንት', 'ትዕዛዝ', 'ይዘዙ', 'ቦታ', 'ጠረጴዛ', 'ማስያዝ', 'ሰዓት', 'ክፍት', 'ዝግ',
+    'አድራሻ', 'ፒያሳ', 'ስልክ', 'ሰላም', 'አመሰግናለሁ', 'እርዳታ', 'ጀበና', 'ሲኒ',
+}
+
+OFF_TOPIC_PATTERNS = (
+    r'^(?:who\s+is|who\s+was|who\s+are|what\s+is\s+the\s+capital|what\s+is\s+\d+\s*[\+\-\*\/])',
+    r'^(?:write|generate|create|explain|define|summarize|translate|solve|calculate|compute)\b',
+    r'\b(?:capital\s+city|capital\s+of|population\s+of|president\s+of|prime\s+minister\s+of)\b',
+    r'\b(?:einstein|newton|shakespeare|messi|ronaldo|elon\s+musk|paris|london|tokyo|mars|jupiter|earth|moon)\b',
+)
+
+# Multi-word phrases checked as phrases; single words checked strictly on word boundaries
+# so e.g. 'hi' never matches 'ethiopia' and 'tea' never matches 'create'.
+DOMAIN_SCOPE_PHRASES = ('buna hub', 'coffee house', 'cold brew', 'hot dog')
+
+
+def has_domain_scope_hint(text):
+    low = (text or '').lower().strip()
+    if not low:
+        return False
+    if any(phrase in low for phrase in DOMAIN_SCOPE_PHRASES):
+        return True
+    tokens = set(tokenize(low))
+    return bool(tokens & DOMAIN_SCOPE_HINTS)
 
 
 def is_out_of_scope(text):
-    low = (text or '').lower()
+    low = (text or '').lower().strip()
+    if not low:
+        return False
+    has_domain_hint = has_domain_scope_hint(low)
+    tokens = set(tokenize(low))
     for kw in OUT_OF_SCOPE['en'] + OUT_OF_SCOPE['am']:
-        if kw in low:
+        kw_low = kw.strip().lower()
+        if ' ' in kw_low or not kw_low.isascii():
+            matched = kw_low in low
+        else:
+            matched = kw_low in tokens or bool(re.search(r'\b' + re.escape(kw_low) + r'\b', low))
+        if matched:
+            if kw_low == 'weather' and has_domain_hint:
+                continue
+            # Explicit off-topic queries (e.g. capital city, president, coding) are blocked
+            # unless the user is explicitly asking about Buna Hub / Coffee House itself.
+            if any(p in low for p in ('buna hub', 'coffee house')):
+                continue
             return True
+    if not has_domain_hint:
+        for pat in OFF_TOPIC_PATTERNS:
+            if re.search(pat, low):
+                return True
     return False
 
 
@@ -543,7 +627,15 @@ def _ensure_knowledge_base():
         pass
 
 
+GENERIC_KB_TOKENS = {
+    'ethiopia', 'ethiopian', 'panama', 'water', 'food', 'ice', 'tradition',
+    'time', 'pot', 'pots', 'guide', 'method', 'science', 'origin',
+}
+
+
 def search_knowledge_base(text, limit=3):
+    if is_out_of_scope(text):
+        return []
     _ensure_knowledge_base()
     raw_tokens = set(tokenize(text))
     tokens = {
@@ -552,14 +644,15 @@ def search_knowledge_base(text, limit=3):
         and (not t.isascii() or len(t) >= 3)
         and not (t.isascii() and t in STOPWORDS)
         and t not in QUESTION_WORDS
+        and t not in GENERIC_KB_TOKENS
     }
     if not tokens:
         return []
     scored = []
     for doc in KnowledgeBase.objects.all():
         title_tokens = set(tokenize(doc.title))
-        tag_tokens = set(tokenize(doc.tags))
-        doc_tokens = set(tokenize(f"{doc.title} {doc.category} {doc.content} {doc.tags}"))
+        tag_tokens = set(tokenize(doc.tags)) - GENERIC_KB_TOKENS
+        doc_tokens = set(tokenize(f"{doc.title} {doc.category} {doc.content} {doc.tags}")) - GENERIC_KB_TOKENS
         overlap = len(tokens & doc_tokens)
         title_or_tag_hit = len(tokens & (title_tokens | tag_tokens))
         if title_or_tag_hit == 0 and overlap < 2:

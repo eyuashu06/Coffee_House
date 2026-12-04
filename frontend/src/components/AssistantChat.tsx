@@ -74,19 +74,14 @@ const GENERIC_ERROR = {
 };
 
 /** How long to wait for one attempt before giving up on it. */
-const REQUEST_TIMEOUT_MS = 45000;
+const REQUEST_TIMEOUT_MS = 18000;
 /** After this long the reply is probably a cold backend, so say so. */
-const SLOW_HINT_MS = 6000;
+const SLOW_HINT_MS = 3500;
 
 /**
- * One assistant turn, with a timeout and a single retry.
- *
- * The API runs on a free host that sleeps when idle, so the first request after
- * a quiet spell can take 30+ seconds - or fail outright while the instance
- * boots. One automatic retry turns that into a slightly slow reply instead of a
- * red error bubble the customer has to press "Retry" on.
+ * One assistant turn, with a timeout and a single retry for gateway wakeups.
  */
-async function askAssistant(query: string, sessionId: string): Promise<Response> {
+async function askAssistant(query: string, sessionId: string, language: 'en' | 'am'): Promise<Response> {
   let lastError: unknown = null;
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -96,7 +91,7 @@ async function askAssistant(query: string, sessionId: string): Promise<Response>
       const res = await apiFetch('/api/v1/assistant/message/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, session_id: sessionId }),
+        body: JSON.stringify({ query, session_id: sessionId, language }),
         signal: controller.signal,
       });
       // A 502/503/504 is the proxy failing to reach a sleeping backend, which is
@@ -112,7 +107,7 @@ async function askAssistant(query: string, sessionId: string): Promise<Response>
       clearTimeout(timer);
     }
     // Small pause: the backend needs a moment to finish waking up.
-    if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 2000));
+    if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 1000));
   }
 
   throw lastError instanceof Error ? lastError : new Error('assistant request failed');
@@ -149,25 +144,43 @@ export interface AssistantChatProps {
   onOpenCart?: () => void;
 }
 
-const TRANSLITERATED_AMHARIC_WORDS = [
-  'selam', 'tadiya', 'tadiyas', 'kemey', 'endet', 'endiet', 'endemin', 'dehina', 'dehna',
-  'tena', 'min', 'men', 'minden', 'mindin', 'minder', 'mindenew', 'mindinew', 'menew',
-  'sint', 'sintu', 'sintnew', 'yet', 'yetew', 'yetnew', 'man', 'manew', 'lemin',
-  'new', 'naw', 'nat', 'nech', 'nachehu', 'nachu', 'nen', 'neber', 'nebere',
-  'ale', 'alle', 'alew', 'aleh', 'alesh', 'alachu', 'alachehu', 'alachun', 'yelem',
+const TRANSLITERATED_AMHARIC_WORDS = new Set([
+  'tadiya', 'tadiyas', 'kemey', 'endet', 'endiet', 'endemin', 'dehina', 'dehna',
+  'tena', 'minden', 'mindin', 'minder', 'mindenew', 'mindinew', 'menew',
+  'sint', 'sintu', 'sintnew', 'yetew', 'yetnew', 'manew', 'lemin',
+  'naw', 'nat', 'nech', 'nachehu', 'nachu', 'nen', 'neber', 'nebere',
+  'alle', 'alew', 'aleh', 'alesh', 'alachu', 'alachehu', 'alachun', 'yelem',
   'feleku', 'felegi', 'felegie', 'felegu', 'efelegalehu', 'ifelegalehu',
   'asayegn', 'asayugn', 'asayun', 'nageregn', 'astawisegn', 'masyaz', 'asyaz',
   'mazaz', 'tizaz', 'ametalign', 'asgebalign',
   'eshi', 'ishi', 'betam', 'ameseginalew', 'ameseginalehu', 'amesegnalew',
-  'buna', 'dabo', 'shai', 'shay', 'megeb', 'migib', 'metet', 'waga', 'bota',
-  'adrasha', 'kift', 'zig', 'tarik', 'tarikachehu', 'jebena', 'sini', 'trapeza'
-];
+  'megeb', 'migib', 'metet', 'waga', 'bota',
+  'adrasha', 'kift', 'zig', 'tarik', 'tarikachehu', 'trapeza'
+]);
 
-function isTransliteratedOrGeezAmharic(text: string): boolean {
-  if (!text) return false;
-  if (/[\u1200-\u137F]/.test(text)) return true;
-  const low = text.toLowerCase();
-  return TRANSLITERATED_AMHARIC_WORDS.some(w => new RegExp(`\\b${w}\\b`, 'i').test(low));
+const ENGLISH_QUERY_WORDS = new Set([
+  'the', 'a', 'an', 'is', 'are', 'was', 'were', 'what', 'which', 'who', 'where',
+  'when', 'why', 'how', 'much', 'many', 'do', 'does', 'did', 'can', 'could',
+  'would', 'should', 'will', 'have', 'has', 'had', 'you', 'your', 'me', 'my',
+  'we', 'our', 'for', 'of', 'to', 'in', 'on', 'at', 'with', 'about', 'show',
+  'tell', 'want', 'need', 'order', 'reserve', 'book', 'table', 'menu', 'price',
+  'prices', 'drink', 'drinks', 'food', 'coffee', 'tea', 'hours', 'open',
+  'available', 'please', 'thanks', 'thank', 'hello', 'hi', 'hey', 'tomorrow',
+  'today', 'name', 'people', 'guests', 'status', 'cancel', 'check', 'new', 'seat'
+]);
+
+function detectQueryLanguageClient(text: string, fallbackLang: 'en' | 'am'): 'en' | 'am' {
+  if (!text) return fallbackLang;
+  if (/[\u1200-\u137F]/.test(text)) return 'am';
+  const tokens = text.toLowerCase().match(/[a-z]+/g) || [];
+  if (tokens.length === 0) return fallbackLang;
+  if (tokens.length === 1 && tokens[0] === 'selam') return 'am';
+  const strongAm = tokens.filter(w => TRANSLITERATED_AMHARIC_WORDS.has(w)).length;
+  const enHits = tokens.filter(w => ENGLISH_QUERY_WORDS.has(w)).length;
+  if (strongAm >= 1 && enHits === 0) return 'am';
+  if (strongAm >= 2 && strongAm > enHits) return 'am';
+  if (enHits >= 1) return 'en';
+  return fallbackLang;
 }
 
 export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChatProps = {}) {
@@ -254,13 +267,15 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
       // request replayed. Otherwise a signed-in customer silently drops back to
       // a guest mid-conversation and the assistant starts asking them to sign in
       // while they are already signed in.
-      const res = await askAssistant(query, sessionIdRef.current);
+      const res = await askAssistant(query, sessionIdRef.current, language);
 
       if (!res.ok) throw new Error('request failed');
 
       const data = await res.json();
       const action: AssistantAction = data.action || {};
-      const detectedQueryLang = (data.language === 'am' || isTransliteratedOrGeezAmharic(query)) ? 'am' : (data.language || 'en');
+      const clientLang = detectQueryLanguageClient(query, language);
+      const detectedQueryLang =
+        data.language === 'am' || data.language === 'en' ? data.language : clientLang;
       setMessages(prev => [
         ...prev,
         {
@@ -294,7 +309,7 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
       setIsSlow(false);
       setIsLoading(false);
     }
-  }, [isLoading, isOpen]);
+  }, [isLoading, isOpen, language]);
 
   const openAuth = useCallback((mode: 'LOGIN' | 'REGISTER', reason?: string) => {
     setAuthMode(mode);
@@ -351,7 +366,7 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
         className="fixed bottom-20 sm:bottom-6 left-4 sm:left-6 z-40 flex items-center gap-2 px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-xs sm:text-sm shadow-[0_10px_30px_rgba(0,0,0,0.3)] hover:brightness-110 active:scale-95 transition-all"
       >
         <i className={`ph ${isOpen ? 'ph-x' : 'ph-chat-circle-dots'} text-xl`}></i>
-        <span className="inline">{isOpen ? t('Close') : t('Ask Buna')}</span>
+        <span className="inline">{isOpen ? t('Close') : t('Ask Assistant')}</span>
         {unread > 0 && !isOpen && (
           <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
             {unread}
@@ -360,7 +375,7 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
       </button>
 
       {isOpen && (
-        <div className="fixed bottom-36 sm:bottom-24 left-4 sm:left-6 z-40 w-[calc(100vw-2rem)] sm:w-[420px] h-[70vh] max-h-[620px] bg-surface border border-[var(--border)] rounded-2xl shadow-2xl flex flex-col overflow-hidden overscroll-contain">
+        <div className="fixed bottom-32 sm:bottom-24 left-3 right-3 sm:left-6 sm:right-auto z-40 sm:w-[420px] h-[min(70dvh,calc(100dvh-13rem))] sm:h-[70vh] max-h-[600px] bg-surface border border-[var(--border)] rounded-2xl shadow-2xl flex flex-col overflow-hidden overscroll-contain">
           {/* Header */}
           <div className="px-4 py-3 bg-surface-2 border-b border-[var(--border)] flex items-center justify-between">
             <div className="flex items-center gap-3 min-w-0">
@@ -409,7 +424,9 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
               </div>
             )}
 
-            {messages.map(msg => (
+            {messages.map(msg => {
+              const useAmharic = (msg.queryLang || language) === 'am';
+              return (
               <div key={msg.id} className={`flex flex-col ${msg.from === 'user' ? 'items-end' : 'items-start'}`}>
                 {msg.from === 'user' ? (
                   <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[var(--accent)] text-[var(--accent-contrast)] px-4 py-2.5 text-sm font-medium">
@@ -417,7 +434,7 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
                   </div>
                 ) : (
                   <div
-                    className={`max-w-[92%] rounded-2xl rounded-tl-sm px-4 py-3 space-y-3 border ${
+                    className={`max-w-[95%] sm:max-w-[92%] rounded-2xl rounded-tl-sm px-3 py-2.5 sm:px-4 sm:py-3 space-y-2.5 sm:space-y-3 border ${
                       msg.error
                         ? 'bg-red-50 text-red-900 border-red-300 dark:bg-red-950/60 dark:border-red-800 dark:text-red-200'
                         : 'bg-surface border-[var(--border)] text-[var(--text)]'
@@ -426,7 +443,7 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
                     {/* One language per bubble, matching question language or customer selection. */}
                     <div className="space-y-1">
                       <p className="text-[var(--text)] text-sm leading-relaxed whitespace-pre-line">
-                        {language === 'am' || msg.queryLang === 'am' ? (msg.am || msg.en) : msg.en}
+                        {useAmharic ? (msg.am || msg.en) : (msg.en || msg.am)}
                       </p>
                     </div>
                     {msg.items && msg.items.length > 0 && (
@@ -452,8 +469,8 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
                                 <div className="min-w-0 flex-1">
                                   <span className="block text-[12px] font-bold text-[var(--text)] truncate">{tItem(item.name)}</span>
                                   <span className="block text-[11px] text-[var(--accent)] font-semibold">
-                                    {Number(item.price).toFixed(0)} {language === 'am' || msg.queryLang === 'am' ? 'ብር' : 'ETB'}
-                                    {!item.available && <span className="text-red-600 dark:text-red-400"> · {language === 'am' || msg.queryLang === 'am' ? 'አይገኝም' : t('Unavailable')}</span>}
+                                    {Number(item.price).toFixed(0)} {useAmharic ? 'ብር' : 'ETB'}
+                                    {!item.available && <span className="text-red-600 dark:text-red-400"> · {useAmharic ? 'አይገኝም' : t('Unavailable')}</span>}
                                   </span>
                                 </div>
                               </div>
@@ -468,7 +485,7 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
                                   }`}
                                 >
                                   <i className={`ph ${isJustAdded ? 'ph-check' : 'ph-shopping-bag'} text-sm`}></i>
-                                  <span>{isJustAdded ? (language === 'am' || msg.queryLang === 'am' ? 'ተጨምሯል! ✓' : 'Added! ✓') : (language === 'am' || msg.queryLang === 'am' ? 'ወደ ቅርጫት ጨምር' : 'Add to Cart')}</span>
+                                  <span>{isJustAdded ? (useAmharic ? 'ተጨምሯል! ✓' : 'Added! ✓') : (useAmharic ? 'ወደ ቅርጫት ጨምር' : 'Add to Cart')}</span>
                                 </button>
                               )}
                             </div>
@@ -492,7 +509,7 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
                             <span className="font-mono font-semibold text-[var(--text)]">{order.order_number}</span>
                             <CopyCodeButton value={order.order_number} compact />
                             {order.status_label && <span>· {order.status_label}</span>}
-                            <span>· {Number(order.total_etb).toFixed(0)} ETB</span>
+                            <span>· {Number(order.total_etb).toFixed(0)} {useAmharic ? 'ብር' : 'ETB'}</span>
                           </p>
                         ))}
                       </div>
@@ -505,14 +522,14 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
                     {msg.action?.action === 'auth_required' && !user && (
                       <div className="border-t border-[var(--border)] pt-3 flex flex-wrap gap-2">
                         <button
-                          onClick={() => openAuth('LOGIN', msg.action?.reason_en)}
+                          onClick={() => openAuth('LOGIN', language === 'am' ? msg.action?.reason_am : msg.action?.reason_en)}
                           className="px-3 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[12px] font-bold hover:brightness-110 transition-all"
                         >
                           <i className="ph ph-sign-in mr-1"></i>
                           {t('Sign In')}
                         </button>
                         <button
-                          onClick={() => openAuth('REGISTER', msg.action?.reason_am)}
+                          onClick={() => openAuth('REGISTER', language === 'am' ? msg.action?.reason_am : msg.action?.reason_en)}
                           className="px-3 py-1.5 rounded-full bg-transparent border border-[var(--accent)] text-[var(--accent)] text-[12px] font-bold hover:bg-[var(--accent-soft)] transition-colors"
                         >
                           <i className="ph ph-user-plus mr-1"></i>
@@ -562,7 +579,8 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
 
             {isLoading && (
               <div className="flex items-center gap-2 text-[var(--muted)] text-xs bg-surface border border-[var(--border)] rounded-xl px-3 py-2 max-w-full">
@@ -585,7 +603,7 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
                 key={action.id}
                 onClick={() => handleQuickAction(action)}
                 disabled={isLoading}
-                title={`${action.label_am} — ${action.label_en}`}
+                title={language === 'am' ? action.label_am : action.label_en}
                 className="shrink-0 px-3 py-1.5 rounded-full bg-surface border border-[var(--border)] text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors disabled:opacity-50"
               >
                 <span className="mr-1">{action.icon}</span>

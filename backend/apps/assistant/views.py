@@ -54,6 +54,8 @@ class AssistantMessageView(APIView):
     def post(self, request):
         query = request.data.get('query') or request.data.get('message') or ''
         session_id = request.data.get('session_id') or request.headers.get('X-Assistant-Session')
+        raw_lang = str(request.data.get('language') or 'en').strip().lower()
+        ui_language = 'am' if raw_lang == 'am' else 'en'
 
         query_text = str(query).strip()
         if not query_text:
@@ -61,7 +63,7 @@ class AssistantMessageView(APIView):
                 'answer': "**English 🇬🇧**\n\nPlease type a question first.\n\n**አማርኛ 🇪🇹**\n\nእባክዎን መጀመሪያ ጥያቄዎን ይጻፉ።",
                 'answer_en': 'Please type a question first.',
                 'answer_am': 'እባክዎን መጀመሪያ ጥያቄዎን ይጻፉ።',
-                'intent': 'empty', 'language': 'en', 'items': [], 'reservations': [],
+                'intent': 'empty', 'language': ui_language, 'items': [], 'reservations': [],
                 'orders': [], 'action': {'action': 'none'}, 'sources': [],
                 'engine': 'deterministic',
             }, status=status.HTTP_200_OK)
@@ -72,7 +74,7 @@ class AssistantMessageView(APIView):
 
         try:
             user = request.user if request.user and request.user.is_authenticated else None
-            result = answer_query(query_text, session_id=session_id, user=user)
+            result = answer_query(query_text, session_id=session_id, user=user, ui_language=ui_language)
             return Response(result, status=status.HTTP_200_OK)
         except DatabaseError:
             logger.exception('Assistant database error')

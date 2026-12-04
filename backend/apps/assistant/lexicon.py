@@ -200,12 +200,27 @@ CATEGORY_KEYWORDS = {
 # ── Out-of-scope guard ────────────────────────────────────────────────
 
 OUT_OF_SCOPE = {
-    'en': ['python', 'javascript', 'code', 'program', 'programming', 'function', 'algorithm', 'sql', 'html',
-           'css', 'java', 'c++', 'rust', 'golang', 'debug', 'compile', 'api key', 'regex',
-           'president', 'prime minister', 'election', 'war', 'football', 'who won', 'score',
-           'joke', 'funny', 'laugh', 'tell me a fairy tale', 'poem', 'song', 'movie', 'weather',
-           'stock', 'crypto', 'bitcoin', 'politics', 'religion'],
-    'am': ['ኮድ', 'ፕሮግራም', 'ዜና', 'ፖለቲካ', 'ጨዋታ', 'አየር ሁኔታ', 'ክሪፕቶ', 'ቢትኮይን'],
+    'en': [
+        'python', 'javascript', 'typescript', 'code', 'program', 'programming', 'function',
+        'algorithm', 'sql', 'html', 'css', 'java', 'c++', 'rust', 'golang', 'debug',
+        'compile', 'api key', 'regex', 'software', 'database', 'linux', 'windows',
+        'president', 'prime minister', 'election', 'war', 'politics', 'government', 'religion',
+        'football', 'soccer', 'basketball', 'tennis', 'cricket', 'who won', 'score', 'olympics',
+        'joke', 'funny', 'laugh', 'tell me a fairy tale', 'poem', 'song', 'lyrics', 'movie',
+        'film', 'actor', 'celebrity', 'netflix', 'youtube', 'novel', 'story about',
+        'weather', 'forecast', 'temperature outside', 'climate change',
+        'stock', 'crypto', 'bitcoin', 'ethereum', 'forex', 'trading',
+        'capital of', 'capital city', 'population of', 'currency of', 'flag of',
+        'planet', 'galaxy', 'quantum', 'physics', 'chemistry', 'biology',
+        'mathematics', 'algebra', 'calculus', 'equation', 'solve ', 'calculate ',
+        'translate ', 'essay', 'homework', 'assignment', 'resume', 'cv',
+        'medicine', 'symptom', 'disease', 'doctor', 'lawyer', 'legal advice',
+    ],
+    'am': [
+        'ኮድ', 'ፕሮግራም', 'ዜና', 'ፖለቲካ', 'ጨዋታ', 'አየር ሁኔታ', 'ክሪፕቶ', 'ቢትኮይን',
+        'ፕሬዝዳንት', 'ጠቅላይ ሚኒስትር', 'ምርጫ', 'ጦርነት', 'እግር ኳስ', 'ፊልም', 'ዘፈን', 'ግጥም',
+        'ቀልድ', 'የቤት ስራ', 'ሂሳብ ስራ', 'ዋና ከተማ', 'ሳይንስ', 'ሕክምና',
+    ],
 }
 
 # ── Reservation slot words ────────────────────────────────────────────

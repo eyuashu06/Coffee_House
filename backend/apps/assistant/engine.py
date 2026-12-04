@@ -14,6 +14,7 @@ from .retriever import (
     detect_intent,
     detect_language,
     find_menu_items,
+    has_domain_scope_hint,
     is_out_of_scope,
     product_reference_tokens,
 )
@@ -205,7 +206,7 @@ QUICK_ACTIONS = [
 ]
 
 
-def answer_query(query, session_id=None, user=None, use_agent=None):
+def answer_query(query, session_id=None, user=None, use_agent=None, ui_language='en'):
     """
     Main entry point. Returns a dict with the bilingual answer, the items that
     were retrieved, the detected intent and the next action for the UI.
@@ -220,6 +221,7 @@ def answer_query(query, session_id=None, user=None, use_agent=None):
     """
     query = (query or '').strip()
     if not query:
+        lang = 'am' if ui_language == 'am' else 'en'
         return {
             'answer': responder.bilingual(
                 'Ask me about our menu, prices, what is available today, or opening hours.',
@@ -228,11 +230,11 @@ def answer_query(query, session_id=None, user=None, use_agent=None):
             'answer_am': 'ስለ ሜኑ፣ ዋጋ፣ ዛሬ የሚገኙት ምርቶች ወይም የመክፈቻ ሰዓት ይጠይቁኝ።',
             'intent': 'empty', 'items': [], 'reservations': [], 'orders': [],
             'action': {'action': 'none'}, 'engine': 'deterministic',
-            'language': 'en', 'sources': [],
+            'language': lang, 'sources': [],
         }
 
     session = get_session(session_id)
-    language = detect_language(query)
+    language = detect_language(query, default_language=ui_language)
 
     from . import ordering as ordering_service
     from .auth_gate import is_authenticated, requires_auth
@@ -241,13 +243,40 @@ def answer_query(query, session_id=None, user=None, use_agent=None):
         # Sessions live in memory, but a serialized form should still reload.
         session.staged_order = ordering_service.StagedOrder(session.staged_order)
 
+    # Fast deterministic path for straightforward factual/menu/code queries when no
+    # multi-turn booking or staged-order conversation is active. This avoids multi-second
+    # LLM round-trips on quick actions and simple database lookups.
+    def _can_answer_fast_deterministically():
+        if session.in_reservation_flow or not session.staged_order.is_empty():
+            return False
+        if is_out_of_scope(query):
+            return True
+        if re.search(r'\b(?:RES|ORD)-\d{8}-[A-Za-z0-9]{4}\b', query, re.I):
+            return True
+        fast_intent, _, fast_cat = detect_intent(query)
+        low_q = query.lower()
+        has_action_verb = any(
+            w in low_q for w in ('reserve', 'book', 'order', 'buy', 'recommend', 'suggest', 'pair', 'ቦታ', 'ጠረጴዛ', 'ትዕዛዝ', 'ምከረኝ')
+        )
+        if fast_intent in ('about', 'hours', 'location', 'contact', 'menu_list') and not has_action_verb:
+            return True
+        if fast_intent in ('price', 'availability', 'ingredients') and not has_action_verb:
+            if fast_cat or find_menu_items(query, limit=1):
+                return True
+        # Off-topic multi-word queries with zero Buna Hub / cafe intent or hints
+        # should be rejected immediately without waiting on an LLM call.
+        if fast_intent == 'unknown' and len(query.split()) >= 3 and not has_domain_scope_hint(query):
+            if not find_menu_items(query, limit=1):
+                return True
+        return False
+
     # The model drives the conversation when it is configured. `use_agent=False`
     # forces the deterministic path, which is what the tests and any pinned
     # deployment rely on.
     if use_agent is None:
         from django.conf import settings
         use_agent = getattr(settings, 'ASSISTANT_USE_LLM', False)
-    if use_agent:
+    if use_agent and not _can_answer_fast_deterministically():
         from .agent import run_agent
 
         agent_result = None
@@ -255,7 +284,7 @@ def answer_query(query, session_id=None, user=None, use_agent=None):
             agent_result = run_agent(
                 query, user=user, session=session,
                 staged=session.staged_order, language=language,
-                request_timeout=getattr(settings, 'ASSISTANT_REQUEST_TIMEOUT_S', 30))
+                request_timeout=getattr(settings, 'ASSISTANT_REQUEST_TIMEOUT_S', 12))
         except Exception:
             logger.exception('Assistant agent crashed; falling back to deterministic engine')
             agent_result = None
@@ -506,7 +535,10 @@ def answer_query(query, session_id=None, user=None, use_agent=None):
             intent = 'knowledge_base'
 
     if answer is None:
-        if intent == 'unknown':
+        if intent == 'unknown' and (len(query.split()) >= 3 or '?' in query) and not has_domain_scope_hint(query):
+            answer, payload, meta = responder._out_of_scope()[0], [], {'action': 'none'}
+            intent = 'out_of_scope'
+        elif intent == 'unknown':
             answer, payload, meta = responder._not_found()[0], [], {'action': 'none'}
             intent = 'unknown_item'
         else:

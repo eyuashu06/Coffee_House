@@ -186,6 +186,26 @@ class OutOfScopeTests(AssistantTestBase):
     def test_amharic_out_of_scope(self):
         r = self.ask('ፕሮግራም ኮድ ስጻፍኝ')
         self.assertIn("Coffee House", r['answer_en'])
+        self.assertIn("Buna Hub", r['answer_en'])
+
+    def test_general_trivia_and_math_strictly_refused(self):
+        from apps.assistant.retriever import search_knowledge_base
+
+        self.assertEqual(search_knowledge_base('what is the capital city of ethiopia'), [])
+        for q in (
+            'what is the capital city of ethiopia',
+            'What is the capital of France?',
+            'Solve 25 * 48',
+            'Who is Albert Einstein?',
+            'Write an essay about dogs',
+        ):
+            with self.subTest(q=q):
+                r = self.ask(q)
+                self.assertEqual(r['intent'], 'out_of_scope')
+                self.assertIn('Buna Hub', r['answer_en'])
+                self.assertIn("don't know", r['answer_en'].lower())
+                self.assertNotIn('geisha', r['answer_en'].lower())
+                self.assertIn('ቡና ሀብ', r['answer_am'])
 
 
 class SignInGateTests(AssistantTestBase):

@@ -292,10 +292,16 @@ def _from_knowledge_base(text):
 
 
 def _out_of_scope():
-    en = ("I'm still learning! I'm here to help with the Coffee House menu, food and drinks, "
-          "prices, opening hours, and table reservations. Please call us at +251 11 555 0148 or browse the Menu tab.")
-    am = ("ገና እየተማርኩ ነው! ስለ Coffee House ሜኑ፣ ምግብና መጠጦች፣ ዋጋዎች፣ የመክፈቻ ሰዓት እና የቦታ ማስያዝ "
-          "መረጃ ለመስጠት እዚህ ነኝ። እባክዎ በ +251 11 555 0148 ይደውሉልን ወይም የሜኑ (Menu) ገጹን ይመልከቱ።")
+    en = (
+        "Sorry, I don't know about that type of question. I only have information about Buna Hub (Coffee House) — "
+        "our menu, food and drinks, prices, opening hours, orders, and table reservations. "
+        "Feel free to ask me anything about Buna Hub!"
+    )
+    am = (
+        "ይቅርታ፣ ስለዚህ ዓይነት ጥያቄ አላውቅም። የማውቀው ስለ ቡና ሀብ (Coffee House) ብቻ ነው — "
+        "ስለ ሜኑ፣ ምግብና መጠጦች፣ ዋጋዎች፣ የመክፈቻ ሰዓት፣ ትዕዛዞች እና የጠረጴዛ ማስያዣዎች። "
+        "ስለ ቡና ሀብ ማንኛውንም ነገር መጠየቅ ይችላሉ!"
+    )
     return bilingual(en, am), []
 
 

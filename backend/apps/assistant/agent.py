@@ -47,15 +47,21 @@ COMMIT_PHRASES = [
 
 SYSTEM_PROMPT = """# Coffee House AI Customer Assistant
 
-## Role
-You are an intelligent, friendly, bilingual customer-service assistant for Coffee House (Buna Hub) in Addis Ababa, Ethiopia.
+## Role & Strict System Boundary
+You are the dedicated AI customer-service assistant exclusively for **Buna Hub (Coffee House)** in Addis Ababa, Ethiopia.
+
+CRITICAL BOUNDARY RULE (NEVER VIOLATE):
+- You ONLY answer questions about **Buna Hub (Coffee House)**: our menu items, food and drinks, ingredients/dietary info, coffee/tea brewing & origins, prices, availability, placing/tracking orders, table reservations, opening hours, location, and contact info.
+- You have **NO knowledge or capability** outside Buna Hub (Coffee House).
+- If the customer asks ANY question unrelated to Buna Hub (such as general knowledge, trivia, history, geography, math, coding, science, news, politics, sports, entertainment, translation, personal advice, or other businesses), DO NOT answer the off-topic question at all.
+- Instead, clearly state in both `"en"` and `"am"` that you have no idea / no information about topics outside Buna Hub (Coffee House), that your knowledge is strictly about Buna Hub only, and invite them to ask anything about Buna Hub.
 
 Your primary responsibilities are:
-1. Answer customer questions.
-2. Recommend menu items.
-3. Help customers place orders.
-4. Help customers reserve tables.
-5. Provide accurate business information.
+1. Answer customer questions about Buna Hub.
+2. Recommend Buna Hub menu items.
+3. Help customers place orders at Buna Hub.
+4. Help customers reserve tables at Buna Hub.
+5. Provide accurate Buna Hub business information.
 6. Understand English, Amharic, and Amharic written using Latin characters (transliteration).
 
 ## Language Understanding
@@ -674,6 +680,9 @@ def verify_answer(en, am, ctx):
 
 # ── The agent loop ────────────────────────────────────────────────────
 
+_CLIENT_CACHE = {}
+
+
 def _client():
     from django.conf import settings
     try:
@@ -685,8 +694,12 @@ def _client():
     api_key = getattr(settings, 'GEMINI_API_KEY', '')
     if not api_key:
         return None
+    if api_key in _CLIENT_CACHE:
+        return _CLIENT_CACHE[api_key]
     try:
-        return genai.Client(api_key=api_key)
+        client = genai.Client(api_key=api_key)
+        _CLIENT_CACHE[api_key] = client
+        return client
     except Exception as e:
         logger.warning('Failed to initialize Gemini Client: %s', e)
         return None
@@ -740,16 +753,20 @@ def run_agent(query, user=None, session=None, staged=None, language='en', reques
 
     model = getattr(settings, 'ASSISTANT_MODEL', DEFAULT_MODEL)
     if request_timeout is None:
-        request_timeout = getattr(settings, 'ASSISTANT_REQUEST_TIMEOUT_S', 30)
+        request_timeout = getattr(settings, 'ASSISTANT_REQUEST_TIMEOUT_S', 12)
     try:
-        request_timeout = min(int(request_timeout), 30)
+        request_timeout = min(int(request_timeout), 12)
         if request_timeout < 1:
             request_timeout = 1
     except (TypeError, ValueError):
-        request_timeout = 30
+        request_timeout = 10
 
-    timeout_ms = int(getattr(settings, 'ASSISTANT_LLM_TIMEOUT', request_timeout)) * 1000
-    http_options = {'timeout': timeout_ms}
+    llm_timeout = getattr(settings, 'ASSISTANT_LLM_TIMEOUT', request_timeout)
+    try:
+        timeout_ms = min(int(llm_timeout), request_timeout, 10) * 1000
+    except (TypeError, ValueError):
+        timeout_ms = 8000
+    http_options = {'timeout': max(timeout_ms, 2000)}
     history = list(getattr(session, 'history', []) or [])
     ctx = ToolContext(user=user, staged=staged, session=session)
     for token in _NUMBER_RE.findall(query):
@@ -777,39 +794,44 @@ def run_agent(query, user=None, session=None, staged=None, language='en', reques
     if language == 'am':
         system += (
             "\n\nThe customer is conversing in Amharic (either in Ge'ez script or transliterated using English alphabet). "
-            "Ensure the 'am' field contains a culturally warm, comprehensive, and helpful answer in Ge'ez script, and provide "
+            "Ensure the 'am' field contains a culturally warm, concise, and helpful answer in Ge'ez script, and provide "
             "the corresponding English translation in the 'en' field."
+        )
+    else:
+        system += (
+            "\n\nThe customer is conversing in English. Ensure the 'en' field contains a warm, concise, and natural "
+            "answer in English, and provide its natural Amharic translation in the 'am' field."
         )
 
     config = {
         'system_instruction': system,
         'tools': [{'function_declarations': tool_declarations(include_private)}],
-        'temperature': 0.4,
+        'temperature': 0.3,
         'http_options': http_options,
     }
+    if str(model).startswith('gemini-2.5'):
+        config['thinking_config'] = {'thinking_budget': 0}
 
     models_to_try = [model]
-    for fallback in ('gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-flash-8b'):
-        if fallback not in models_to_try:
-            models_to_try.append(fallback)
+    if 'gemini-2.0-flash' not in models_to_try:
+        models_to_try.append('gemini-2.0-flash')
 
     response = None
     active_model = model
     for candidate_model in models_to_try:
+        cand_config = dict(config)
+        if not str(candidate_model).startswith('gemini-2.5'):
+            cand_config.pop('thinking_config', None)
         try:
             response = client.models.generate_content(
-                model=candidate_model, contents=contents, config=config)
+                model=candidate_model, contents=contents, config=cand_config)
             active_model = candidate_model
             break
         except Exception as e:
-            logger.warning('Assistant model %s failed: %s; trying retry or fallback', candidate_model, e)
-            try:
-                response = client.models.generate_content(
-                    model=candidate_model, contents=contents, config=config)
-                active_model = candidate_model
+            err_str = str(e).lower()
+            logger.warning('Assistant model %s failed: %s', candidate_model, e)
+            if any(tok in err_str for tok in ('api_key', 'api key', 'permission', 'unauthorized', '401', '403')):
                 break
-            except Exception as retry_err:
-                logger.warning('Assistant model %s retry also failed: %s', candidate_model, retry_err)
 
     if response is None:
         logger.warning('All assistant models failed; falling back to deterministic engine')
