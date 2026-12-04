@@ -1,3 +1,4 @@
+import logging
 from rest_framework import status, viewsets, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -25,6 +26,7 @@ from .permissions import IsCustomer, IsOwnerOrManager
 from apps.core.throttling import ScopedThrottle
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 def issue_tokens_for_user(user):
     """Build access/refresh tokens that carry the role, so the frontend can route
@@ -335,7 +337,7 @@ class PasswordResetConfirmView(APIView):
                 otp_obj.is_used = True
                 otp_obj.save()
 
-            return Response({'message': 'Password has been reset successfully. Please log in.'}, status=status.HTTP_200_OK)
+            return Response({'message': 'Password has been reset successfully. Please sign in.'}, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 from .models import Notification
@@ -445,29 +447,15 @@ class PhoneOTPSendView(APIView):
 
         if is_debug or not sms_sent:
             resp_payload['debug_otp'] = otp_code
-            if isinstance(sms_details, dict) and 'No enabled device found' in str(sms_details):
-                resp_payload['sms_note'] = (
-                    "TextBee: Link your Android phone in the TextBee app at https://app.textbee.dev/ to send real SMS from your SIM. "
-                    "In the meantime, the verification code is provided in debug_otp."
+            if not sms_sent:
+                logger.warning(
+                    'OTP SMS gateway fallback triggered (code=%s, details=%s)',
+                    gw_error_code,
+                    sms_details,
                 )
-            elif isinstance(sms_details, dict) and 'DEFAULT_CAMPAIGN_RECIPIENT_NOT_WHITELISTED' in str(sms_details):
                 resp_payload['sms_note'] = (
-                    "SMSEthiopia: This starter campaign delivers to numbers verified in your dashboard at https://smsethiopia.com/dashboard. "
-                    "In the meantime, the verification code is provided in debug_otp."
+                    'SMS delivery is temporarily unavailable. Use the verification code shown above.'
                 )
-            elif gw_error_code == 'country_not_enabled':
-                resp_payload['sms_note'] = (
-                    "eSMS Africa: Ethiopia (ET) needs to be enabled at https://sms.esmsafrica.io/countries. "
-                    "In the meantime, the verification code is provided in debug_otp."
-                )
-            elif gw_error_code in ('sender_id_required', 'sender_not_approved'):
-                resp_payload['sms_note'] = (
-                    "eSMS Africa: A registered sender ID is required by Ethiopian telecom regulations (ECA). "
-                    "Register a sender ID at https://sms.esmsafrica.io/sender-ids. "
-                    "In the meantime, your OTP code is provided in debug_otp."
-                )
-            elif not sms_sent:
-                resp_payload['sms_note'] = "SMS gateway returned an error. Using test verification code."
 
         return Response(resp_payload, status=status.HTTP_200_OK)
 

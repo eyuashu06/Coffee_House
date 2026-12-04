@@ -218,10 +218,6 @@ export default function AuthModal({
               (language === 'am' ? 'የማረጋገጫ ኮድ፦ ' : 'Verification code: ') + res.debug_otp
             );
           }
-          if (res.sms_note) {
-            const note = res.sms_note;
-            setPhoneOtpHint((prev) => (prev ? `${prev} · ${note}` : note));
-          }
           setSuccess(
             language === 'am'
               ? 'ባለ 6-አሃዝ የማረጋገጫ ኮድ በ SMS ተልኳል። እባክዎ ከዚህ በታች ያስገቡት።'
@@ -241,7 +237,7 @@ export default function AuthModal({
         }
       } else if (mode === 'LOGIN') {
         await login(usernameOrEmail, password);
-        setSuccess(t('Logged in successfully!'));
+        setSuccess(t('Signed in successfully!'));
         setTimeout(() => {
           onClose();
           fetch('/api/v1/auth/me/', { credentials: 'include' })
@@ -402,25 +398,25 @@ export default function AuthModal({
             <button
               type="button"
               onClick={() => { setError(null); setSuccess(null); setMode('CUSTOMER_PHONE'); }}
-              className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`py-2 px-2 text-[11.5px] sm:text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 text-center leading-tight cursor-pointer ${
                 mode === 'CUSTOMER_PHONE'
                   ? 'bg-[var(--accent)] text-[var(--accent-contrast)] shadow-sm'
                   : 'text-[var(--muted)] hover:text-[var(--text)]'
               }`}
             >
-              <span className="material-symbols-outlined text-sm">phone_iphone</span>
+              <span className="material-symbols-outlined text-sm shrink-0">phone_iphone</span>
               <span>{language === 'am' ? 'በስልክ ቁጥር' : 'Phone Number'}</span>
             </button>
             <button
               type="button"
               onClick={() => { setError(null); setSuccess(null); setMode('LOGIN'); }}
-              className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`py-2 px-2 text-[11.5px] sm:text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 text-center leading-tight cursor-pointer ${
                 mode === 'LOGIN'
                   ? 'bg-[var(--accent)] text-[var(--accent-contrast)] shadow-sm'
                   : 'text-[var(--muted)] hover:text-[var(--text)]'
               }`}
             >
-              <span className="material-symbols-outlined text-sm">lock</span>
+              <span className="material-symbols-outlined text-sm shrink-0">lock</span>
               <span>{language === 'am' ? 'በይለፍ ቃል' : 'Password (All Users)'}</span>
             </button>
           </div>
@@ -516,7 +512,7 @@ export default function AuthModal({
                   value={phoneOtpCode}
                   onChange={(e) => setPhoneOtpCode(e.target.value.replace(/\D/g, ''))}
                   placeholder="••••••"
-                  className="w-full h-12 text-center text-2xl font-mono tracking-[0.4em] rounded-xl bg-surface-2 border border-[var(--border)] text-[var(--accent)] focus:outline-none focus:border-[var(--accent)] font-bold"
+                  className="w-full h-12 text-center text-xl sm:text-2xl font-mono tracking-[0.28em] sm:tracking-[0.38em] rounded-xl bg-surface-2 border border-[var(--border)] text-[var(--accent)] focus:outline-none focus:border-[var(--accent)] font-bold"
                 />
               </div>
 

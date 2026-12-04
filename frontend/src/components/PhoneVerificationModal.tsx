@@ -223,7 +223,7 @@ export default function PhoneVerificationModal({
                 }
               }}
               placeholder="••••••"
-              className="w-full py-3 px-4 rounded-xl bg-surface border border-[var(--border)] text-[var(--text)] text-center text-2xl font-mono font-bold tracking-[0.35em] placeholder:text-[var(--muted)]/40 focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none transition-all"
+              className="w-full py-3 px-3 sm:px-4 rounded-xl bg-surface border border-[var(--border)] text-[var(--text)] text-center text-xl sm:text-2xl font-mono font-bold tracking-[0.26em] sm:tracking-[0.35em] placeholder:text-[var(--muted)]/40 focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none transition-all"
             />
           </div>
 
@@ -247,11 +247,11 @@ export default function PhoneVerificationModal({
             </div>
           )}
 
-          {/* SMS Note if any */}
-          {smsNote && (
+          {/* Fallback notice when SMS failed without an inline debug code */}
+          {!debugOtp && smsNote && (
             <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed flex items-start gap-2">
               <i className="ph ph-warning-circle text-sm mt-0.5 shrink-0"></i>
-              <span>{smsNote}</span>
+              <span>{t('SMS delivery is temporarily unavailable. Please try resending in a moment.')}</span>
             </div>
           )}
 
@@ -306,7 +306,7 @@ export default function PhoneVerificationModal({
             type="button"
             onClick={() => handleVerify()}
             disabled={isVerifying || otpCode.trim().length !== 6}
-            className="w-full sm:w-2/3 py-2.5 px-4 rounded-xl bg-[var(--accent)] hover:brightness-110 text-[var(--accent-contrast)] font-bold text-xs uppercase tracking-wider shadow flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            className="w-full sm:w-2/3 min-h-[42px] h-auto py-2.5 px-4 rounded-xl bg-[var(--accent)] hover:brightness-110 text-[var(--accent-contrast)] font-bold text-xs uppercase tracking-wider shadow flex items-center justify-center gap-2 text-center leading-tight transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {isVerifying ? (
               <>
