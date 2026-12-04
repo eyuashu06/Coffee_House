@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import { useLanguage } from '../context/LanguageContext';
+import { formatTimeForLanguage } from '../utils/ethiopianTime';
 
 interface Notification {
   id: string;
@@ -65,7 +66,7 @@ export function resolveNotificationTarget(notification: Notification, userRole?:
 
 export default function NotificationsDropdown() {
   const { user } = useAuth();
-  const { t, locale, language } = useLanguage();
+  const { t, language } = useLanguage();
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -302,10 +303,7 @@ export default function NotificationsDropdown() {
                           {notification.title}
                         </h4>
                         <span className="text-[10px] text-[var(--muted)] shrink-0 font-mono">
-                          {new Date(notification.created_at).toLocaleTimeString(locale, {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
+                          {formatTimeForLanguage(notification.created_at, language)}
                         </span>
                       </div>
 

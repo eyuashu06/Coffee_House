@@ -4,6 +4,7 @@ import React from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useCafe } from '../context/CafeContext';
 import { formatOrderType } from '../utils/translations';
+import { formatDateTimeForLanguage } from '../utils/ethiopianTime';
 import CopyCodeButton from './CopyCodeButton';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
@@ -50,7 +51,7 @@ const lineTotal = (item: OrderItem) =>
   Number(item.subtotal_etb ?? (Number(item.unit_price_etb || 0) * item.quantity)).toFixed(2);
 
 export default function ReceiptModal({ order, onClose }: ReceiptModalProps) {
-  const { t, tItem, locale, language } = useLanguage();
+  const { t, tItem, language } = useLanguage();
   const { settings: cafeSettings, primaryLocation } = useCafe();
   const cafeName = t(cafeSettings.cafe_name || 'Buna Hub');
   const birr = language === 'am' ? 'ብር' : 'ETB';
@@ -73,7 +74,7 @@ export default function ReceiptModal({ order, onClose }: ReceiptModalProps) {
         ${cafeName}
 ====================================
 ${t('Receipt Ref:')} ${ref}
-${t('Date:')} ${new Date(order.created_at).toLocaleString(locale)}
+${t('Date:')} ${formatDateTimeForLanguage(order.created_at, language, { includeYear: true })}
 ${t('Type:')} ${formatOrderType(order.order_type, t)} ${order.table_number ? `(${t('Table')} ${order.table_number})` : ''}
 ${t('Customer:')} ${order.contact_name} (${order.contact_phone})
 ------------------------------------
@@ -135,7 +136,7 @@ ${t('Thank you for visiting')} ${cafeName}!
           <div className="text-center border-b border-dashed border-[var(--border)] pb-2">
             <p className="font-bold text-sm text-[var(--accent)]">{cafeName}</p>
             <p className="text-[10px] text-[var(--muted)]">{t(primaryLocation?.address || 'Bole Medhanialem, Addis Ababa')}</p>
-            <p className="text-[10px] text-[var(--muted)]">{new Date(order.created_at).toLocaleString(locale)}</p>
+            <p className="text-[10px] text-[var(--muted)]">{formatDateTimeForLanguage(order.created_at, language, { includeYear: true })}</p>
           </div>
 
           <div className="text-[11px] space-y-0.5 border-b border-dashed border-[var(--border)] pb-2">

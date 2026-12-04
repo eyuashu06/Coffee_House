@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
+import { formatTimeForLanguage } from '../utils/ethiopianTime';
 
 interface OrderTrackerProps {
   status: string;
@@ -48,17 +49,17 @@ function isReadyPhase(status: string, orderType?: string): boolean {
 function ReadyEstimate({
   placedAt,
   prepMinutes,
-  locale,
+  language,
   t,
 }: {
   placedAt: string;
   prepMinutes: number;
-  locale: string;
+  language: 'en' | 'am';
   t: (text: string) => string;
 }) {
   const readyAt = new Date(new Date(placedAt).getTime() + prepMinutes * 60_000);
   const minutesAway = Math.round((readyAt.getTime() - Date.now()) / 60_000);
-  const time = readyAt.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  const time = formatTimeForLanguage(readyAt, language);
 
   return (
     <p className="mt-3 text-[13px] text-[var(--muted)]">
@@ -76,7 +77,6 @@ export default function OrderTracker({
   orderType,
 }: OrderTrackerProps & { orderType?: string }) {
   const { t, language } = useLanguage();
-  const locale = language === 'am' ? 'am-ET' : 'en-ET';
 
   // Re-render once a minute so the countdown does not freeze at its first value.
   const [, setTick] = useState(0);
@@ -143,7 +143,7 @@ export default function OrderTracker({
         <ReadyEstimate
           placedAt={placedAt}
           prepMinutes={estimatedPrepMinutes}
-          locale={locale}
+          language={language}
           t={t}
         />
       )}

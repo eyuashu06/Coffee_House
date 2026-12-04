@@ -10,7 +10,7 @@ import LanguageToggle from '../../components/LanguageToggle';
 import ProfileDropdown from '../../components/ProfileDropdown';
 import { apiFetch } from '../../lib/api';
 import { useLanguage } from '../../context/LanguageContext';
-import { formatEthiopianTime, formatOpeningHoursDisplay } from '../../utils/ethiopianTime';
+import { formatDateTimeForLanguage, formatOpeningHoursDisplay, formatTimeForLanguage } from '../../utils/ethiopianTime';
 import { formatOrderType } from '../../utils/translations';
 
 import EthiopianPhoneInput from '../../components/EthiopianPhoneInput';
@@ -1897,7 +1897,7 @@ export default function ManagerDashboard() {
               <h2 className="font-display text-[24px] text-[var(--text)]">{t('Analytics Overview')}</h2>
               <span className="flex items-center gap-2 text-[12.5px] text-[var(--muted)]">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                {liveError ? t('Offline — retrying') : t('Live')}{lastSync && !liveError ? ` · ${lastSync.toLocaleTimeString(locale)}` : ''}
+                {liveError ? t('Offline — retrying') : t('Live')}{lastSync && !liveError ? ` · ${formatTimeForLanguage(lastSync, language)}` : ''}
               </span>
             </div>
 
@@ -2195,12 +2195,7 @@ export default function ManagerDashboard() {
                           <span className="text-[14px] sm:text-[15.5px] font-mono font-bold text-[var(--text)] tracking-tight block">#{order.order_number}</span>
                           <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-[11.5px] text-[var(--muted)] mt-0.5">
                             <i className="ph ph-clock text-[12px]"></i>
-                            {new Date(order.created_at).toLocaleString(locale, {
-                              month: 'short',
-                              day: 'numeric',
-                              hour: 'numeric',
-                              minute: '2-digit',
-                            })}
+                            {formatDateTimeForLanguage(order.created_at, language)}
                           </span>
                         </div>
                         <div className="flex items-center gap-2 self-start shrink-0">
@@ -2745,12 +2740,7 @@ export default function ManagerDashboard() {
                                     <span className="text-[10px] text-[var(--muted)] flex items-center gap-1 mt-0.5 truncate">
                                       <i className="ph ph-clock text-[10px] shrink-0"></i>
                                       <span>
-                                        {new Date(order.created_at).toLocaleString(locale, {
-                                          month: 'short',
-                                          day: 'numeric',
-                                          hour: 'numeric',
-                                          minute: '2-digit',
-                                        })}
+                                        {formatDateTimeForLanguage(order.created_at, language)}
                                       </span>
                                     </span>
                                   </div>
@@ -3718,19 +3708,12 @@ export default function ManagerDashboard() {
                           <p>
                             <strong className="text-[var(--text)]">{t('Date & Time:')}</strong>{' '}
                             <span className="font-semibold text-[var(--text)]">
-                              {new Date(reservation.date_time).toLocaleString(locale, {
-                                weekday: 'short',
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric',
-                                hour: 'numeric',
-                                minute: '2-digit',
+                              {formatDateTimeForLanguage(reservation.date_time, language, {
+                                includeWeekday: true,
+                                includeYear: true,
                               })}
                             </span>
                           </p>
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--gold)]/15 text-[var(--gold)] font-medium w-fit">
-                            🇪🇹 {formatEthiopianTime(reservation.date_time, language)}
-                          </span>
                         </div>
                         <p><strong className="text-[var(--text)]">{t('Party Size:')}</strong> {reservation.party_size} {t('people')}</p>
                         <p><strong className="text-[var(--text)]">{t('Phone:')}</strong> {reservation.contact_phone ? <a href={`tel:${reservation.contact_phone}`} className="text-[var(--accent)] underline font-semibold ml-1">{reservation.contact_phone}</a> : t('N/A')}</p>

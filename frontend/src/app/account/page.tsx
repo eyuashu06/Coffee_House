@@ -16,7 +16,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { apiFetch } from '../../lib/api';
 import EthiopianPhoneInput from '../../components/EthiopianPhoneInput';
 import AuthModal from '../../components/AuthModal';
-import { formatEthiopianTime } from '../../utils/ethiopianTime';
+import { formatDateTimeForLanguage } from '../../utils/ethiopianTime';
 import { formatOrderType } from '../../utils/translations';
 import AssistantChat from '../../components/AssistantChat';
 import CopyCodeButton from '../../components/CopyCodeButton';
@@ -1030,7 +1030,7 @@ export default function AccountPage() {
               className="h-11 px-6 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-[14px] flex items-center justify-center gap-2 hover:brightness-110 shadow-md cursor-pointer"
             >
               <i className="ph ph-sign-in text-lg"></i>
-              {t('Sign In / Register')}
+              {t('Sign In / Sign Up')}
             </button>
             <Link
               href="/"
@@ -1262,7 +1262,7 @@ export default function AccountPage() {
               <div className="bg-surface-2 border border-[var(--border)] rounded-2xl p-6 sm:p-10 text-center">
                 <i className="ph ph-receipt text-3xl sm:text-4xl text-[var(--muted)] mb-3"></i>
                 <h3 className="font-display text-[18px] sm:text-[20px] font-bold mb-1.5">{t('No orders yet')}</h3>
-                <p className="text-[var(--muted)] text-[14px] mb-5">{t("Looks like you haven't tasted our buna yet.")}</p>
+                <p className="text-[var(--muted)] text-[14px] mb-5">{t("Looks like you haven't tasted our coffee yet.")}</p>
                 <Link href="/#menu" className="h-9.5 px-5 rounded-xl inline-flex items-center justify-center gap-1.5 bg-[var(--accent)] text-[var(--accent-contrast)] text-[13px] font-bold hover:brightness-110 active:scale-[0.98] transition-all shadow-sm">
                   <i className="ph ph-coffee text-[16px]"></i>
                   <span>{t('Browse Menu')}</span>
@@ -1299,12 +1299,7 @@ export default function AccountPage() {
                               </div>
                               <span className="inline-flex items-center gap-1 text-[11px] sm:text-[11.5px] text-[var(--muted)] mt-0.5">
                                 <i className="ph ph-clock text-[12px]"></i>
-                                {new Date(order.created_at).toLocaleString(locale, {
-                                  month: 'short',
-                                  day: 'numeric',
-                                  hour: 'numeric',
-                                  minute: '2-digit',
-                                })}
+                                {formatDateTimeForLanguage(order.created_at, language)}
                               </span>
                             </div>
                             <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
@@ -1622,13 +1617,7 @@ export default function AccountPage() {
                               </div>
                               <span className="inline-flex items-center gap-1 text-[11px] sm:text-[11.5px] text-[var(--muted)] mt-0.5">
                                 <i className="ph ph-clock text-[12px]"></i>
-                                {new Date(order.created_at).toLocaleString(locale, {
-                                  month: 'short',
-                                  day: 'numeric',
-                                  year: 'numeric',
-                                  hour: 'numeric',
-                                  minute: '2-digit',
-                                })}
+                                {formatDateTimeForLanguage(order.created_at, language, { includeYear: true })}
                               </span>
                             </div>
                             <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
@@ -1741,10 +1730,9 @@ export default function AccountPage() {
                         </div>
                         <p className="text-[13px] sm:text-[13.5px] text-[var(--muted)] mb-1">{t('Reservation for')} <span className="font-semibold text-[var(--text)]">{res.name}</span></p>
                         <div className="flex flex-wrap items-center gap-2 mb-1">
-                          <p className="text-[13.5px] sm:text-[14.5px] font-semibold">{new Date(res.date_time).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}</p>
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--gold)]/15 text-[var(--gold)] font-medium">
-                            🇪🇹 {formatEthiopianTime(res.date_time, language)}
-                          </span>
+                          <p className="text-[13.5px] sm:text-[14.5px] font-semibold">
+                            {formatDateTimeForLanguage(res.date_time, language, { includeYear: true })}
+                          </p>
                         </div>
                         <p className="text-[12px] sm:text-[12.5px] text-[var(--muted)]">{res.party_size} {t('People')}{res.contact_phone ? ` • ${res.contact_phone}` : ''}</p>
                       </div>

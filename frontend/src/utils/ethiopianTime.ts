@@ -92,13 +92,69 @@ export function isWithinEthiopianOperatingHours(date: Date = new Date()): boolea
 }
 
 /**
- * Format 24-hour clock into standard 12-hour English AM/PM string (e.g. 7:00 AM, 9:00 PM).
+ * Format a 24-hour clock into standard 12-hour English AM/PM string (e.g. 7:00 AM, 9:00 PM).
  */
 export function formatStandardTime(hour24: number, minute: number): string {
   const period = hour24 >= 12 ? 'PM' : 'AM';
   const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
   const minuteStr = minute < 10 ? `0${minute}` : String(minute);
   return `${hour12}:${minuteStr} ${period}`;
+}
+
+/**
+ * Format any Date/ISO timestamp strictly for the active UI language:
+ * - English ('en'): worldwide 12-hour standard time (e.g. "3:33 PM", "10:30 AM")
+ * - Amharic ('am'): traditional Ethiopian 12-hour clock (e.g. "ከሰዓት 9:33", "ከጠዋቱ 4:30")
+ */
+export function formatTimeForLanguage(
+  dateOrStr: string | Date | null | undefined,
+  language: 'en' | 'am' = 'en'
+): string {
+  if (!dateOrStr) return '';
+  const d = typeof dateOrStr === 'string' ? new Date(dateOrStr) : dateOrStr;
+  if (isNaN(d.getTime())) return '';
+  if (language === 'am') {
+    return convertToEthiopianTime(d.getHours(), d.getMinutes()).formattedAm;
+  }
+  return formatStandardTime(d.getHours(), d.getMinutes());
+}
+
+/**
+ * Format only the calendar date for the active language (no clock time, preventing
+ * browser `am-ET` locales from rendering western AM/PM hours beside Ethiopian time).
+ */
+export function formatDateForLanguage(
+  dateOrStr: string | Date | null | undefined,
+  language: 'en' | 'am' = 'en',
+  options?: { includeWeekday?: boolean; includeYear?: boolean }
+): string {
+  if (!dateOrStr) return '';
+  const d = typeof dateOrStr === 'string' ? new Date(dateOrStr) : dateOrStr;
+  if (isNaN(d.getTime())) return '';
+  const locale = language === 'am' ? 'am-ET' : 'en-ET';
+  const fmtOptions: Intl.DateTimeFormatOptions = {
+    month: 'short',
+    day: 'numeric',
+  };
+  if (options?.includeWeekday) fmtOptions.weekday = 'short';
+  if (options?.includeYear) fmtOptions.year = 'numeric';
+  return d.toLocaleDateString(locale, fmtOptions);
+}
+
+/**
+ * Format a full date + time in a single consistent timeline for the active UI language:
+ * - English ('en'): localized date + standard 12-hour AM/PM time (e.g. "Sat, Dec 5, 2026 · 10:30 AM")
+ * - Amharic ('am'): localized date + Ethiopian traditional clock (e.g. "ቅዳሜ፣ ዲሴም 5 2026 · ከጠዋቱ 4:30")
+ */
+export function formatDateTimeForLanguage(
+  dateOrStr: string | Date | null | undefined,
+  language: 'en' | 'am' = 'en',
+  options?: { includeWeekday?: boolean; includeYear?: boolean }
+): string {
+  const datePart = formatDateForLanguage(dateOrStr, language, options);
+  const timePart = formatTimeForLanguage(dateOrStr, language);
+  if (datePart && timePart) return `${datePart} · ${timePart}`;
+  return datePart || timePart;
 }
 
 /**
