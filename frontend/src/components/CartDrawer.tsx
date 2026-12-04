@@ -769,46 +769,33 @@ export default function CartDrawer({
                   </div>
                 )}
 
-                {/* Fulfillment: Delivery & Store Pickup on one row, Dine-In / Reserved Table below */}
-                <div className="space-y-2">
+                {/* Fulfillment: all 3 compact pills side-by-side on one line */}
+                <div className="space-y-1.5">
                   <span className="text-[10px] uppercase tracking-[0.08em] text-[var(--muted)] font-bold">
                     {t('How would you like it?')}
                   </span>
-                  <div className="space-y-1.5">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {([
-                        { value: 'DELIVERY', label: t('Delivery'), icon: 'ph-moped' },
-                        { value: 'PICKUP', label: t('Store Pickup'), icon: 'ph-storefront' },
-                      ] as { value: OrderType; label: string; icon: string }[]).map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          onClick={() => setOrderType(option.value)}
-                          aria-pressed={orderType === option.value}
-                          className={`w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-full border text-[11.5px] font-semibold leading-none transition-all active:scale-[0.98] cursor-pointer ${
-                            orderType === option.value
-                              ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] shadow-sm'
-                              : 'bg-surface text-[var(--muted)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
-                          }`}
-                        >
-                          <i className={`ph ${option.icon} text-[14px] shrink-0`}></i>
-                          <span className="truncate">{option.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setOrderType('DINE_IN')}
-                      aria-pressed={orderType === 'DINE_IN'}
-                      className={`w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-full border text-[11.5px] font-semibold leading-none transition-all active:scale-[0.98] cursor-pointer ${
-                        orderType === 'DINE_IN'
-                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] shadow-sm'
-                          : 'bg-surface text-[var(--muted)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
-                      }`}
-                    >
-                      <i className="ph ph-fork-knife text-[14px] shrink-0"></i>
-                      <span className="truncate">{t('Dine-In / Reserved Table')}</span>
-                    </button>
+                  <div className="flex items-center gap-1 flex-nowrap w-full">
+                    {([
+                      { value: 'DELIVERY', label: t('Delivery'), icon: 'ph-moped', flexClass: 'shrink-0' },
+                      { value: 'PICKUP', label: t('Store Pickup'), icon: 'ph-storefront', flexClass: 'shrink-0' },
+                      { value: 'DINE_IN', label: t('Dine-In / Reserved Table'), icon: 'ph-fork-knife', flexClass: 'min-w-0 flex-1' },
+                    ] as { value: OrderType; label: string; icon: string; flexClass: string }[]).map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        title={option.label}
+                        onClick={() => setOrderType(option.value)}
+                        aria-pressed={orderType === option.value}
+                        className={`${option.flexClass} h-7 sm:h-8 inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 rounded-full border text-[10px] sm:text-[10.5px] font-semibold leading-none transition-all active:scale-[0.98] cursor-pointer ${
+                          orderType === option.value
+                            ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] shadow-sm'
+                            : 'bg-surface text-[var(--muted)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                        }`}
+                      >
+                        <i className={`ph ${option.icon} text-[12px] shrink-0`}></i>
+                        <span className="truncate">{option.label}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
 
