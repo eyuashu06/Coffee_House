@@ -3,8 +3,8 @@
  *
  * The cart used to live only in React state on the home page, which meant a refresh,
  * a closed tab or a second device threw the order away, and signing in did nothing to
- * it. Signed-in customers now have a cart in the database; guests still browse with a
- * local cart and it is merged into the account cart at sign-in.
+ * it. Signed-in customers now have a cart in the database; guests browse with a local
+ * cart kept strictly on the guest session and never auto-merged into an account cart.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -88,20 +88,6 @@ export function clearLocalCart(): void {
   window.localStorage.removeItem(LOCAL_CART_KEY);
 }
 
-/** The shape the API accepts when merging a guest cart into an account cart. */
-function toMergePayload(lines: LocalCartLine[]) {
-  return {
-    items: lines.map((line) => ({
-      menu_item_id: line.coffee.id,
-      quantity: line.quantity,
-      variant_name: line.variant?.name || '',
-      add_on_names: (line.addOns || []).map((addon) => addon.name),
-      temperature: line.temperature,
-      milk_choice: line.milk,
-    })),
-  };
-}
-
 export interface UseCartResult {
   cart: ServerCart | null;
   isLoading: boolean;
@@ -121,6 +107,8 @@ export function useCart(isSignedIn: boolean): UseCartResult {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const isSignedInRef = useRef(isSignedIn);
+  isSignedInRef.current = isSignedIn;
 
   const reload = useCallback(async () => {
     if (!isSignedIn) {
@@ -191,35 +179,23 @@ export function useCart(isSignedIn: boolean): UseCartResult {
   const clearCart = useCallback(async () => {
     clearLocalCart();
     setCart(null);
-    if (!isSignedIn) return;
+    if (!isSignedInRef.current) return;
     try {
       const res = await apiFetch('/api/v1/cart/merge/', { method: 'DELETE' });
       if (res.ok) setCart((await res.json()) as ServerCart);
     } catch {
       // ignore
     }
-  }, [isSignedIn]);
+  }, []);
 
   const syncGuestCart = useCallback(async () => {
-    if (!isSignedIn) return;
-    const guestLines = readLocalCart();
-    if (guestLines.length > 0) {
-      const res = await apiFetch('/api/v1/cart/merge/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(toMergePayload(guestLines)),
-      });
-      // Only drop the local copy once the server has actually taken the lines, so a
-      // failed merge leaves the guest cart intact instead of losing the order.
-      if (res.ok) {
-        clearLocalCart();
-        setCart((await res.json()) as ServerCart);
-        return;
-      }
-    }
+    // Never automatically push leftover browser guest-cart items into a customer's
+    // account cart on sign-in; clear the guest copy and load only what this account
+    // explicitly added itself.
     clearLocalCart();
+    if (!isSignedInRef.current) return;
     await reload();
-  }, [isSignedIn, reload]);
+  }, [reload]);
 
   return {
     cart,

@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { apiFetch, onSessionGone } from '../lib/api';
+import { clearLocalCart } from '../lib/cart';
 
 export interface User {
   id: number;
@@ -195,7 +196,7 @@ function formatAuthError(data: any, fallback: string): string {
 
     const data = await parseResponseData(res);
     if (!res.ok) {
-      throw new Error(formatAuthError(data, 'Login failed. Please check your credentials.'));
+      throw new Error(formatAuthError(data, 'Sign in failed. Please check your credentials.'));
     }
 
     setSessionExpired(false);
@@ -290,6 +291,7 @@ function formatAuthError(data: any, fallback: string): string {
     } catch (e) {
       console.error('Logout error:', e);
     } finally {
+      clearLocalCart();
       setSessionExpired(false);
       setUser(null);
       if (typeof window !== 'undefined') {
