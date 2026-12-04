@@ -131,7 +131,7 @@ Priority: **M** = must, **S** = should, **C** = could.
 | FR-A1 | Register with name, email, phone (Ethiopian format), password | M |
 | FR-A2 | Login/logout using JWT in httpOnly cookies; silent refresh | M |
 | FR-A3 | Password reset by email link with expiry | M |
-| FR-A4 | Guests may browse and build a cart; cart is kept and merged on sign-in | M |
+| FR-A4 | Guests may browse and build an ephemeral local guest cart without signing in; signing in clears guest-local items and loads only the customer's own account cart (no silent auto-merge onto customer accounts, per BR-C1) | M |
 | FR-A5 | Profile: edit info, manage saved addresses, set default | M |
 | FR-A6 | Role-based access enforced on frontend routes and backend endpoints | M |
 | FR-A7 | Email verification of new accounts | S |
@@ -278,7 +278,12 @@ A short in-app onboarding (3 screens) and a Help/FAQ page will present this to f
 - **Menu groups:** Coffee (espresso, latte, macchiato, Ethiopian traditional coffee), Tea, Other Drinks (juice, smoothies, soft drinks, water), Fast Food (burger, pizza, sandwiches, sides).
 - **Pricing:** ETB, two decimals, tax shown separately if applicable, delivery fee by zone.
 - **Availability:** per item, per time of day, and global open/closed.
-- **Languages:** English first; Amharic-ready (all text in translation files, not hard-coded).
+- **Languages & Time Display (Business Rule BR-T1):**
+  - English (`en`) and Amharic (`am`) UI modes (all text in translation files, not hard-coded).
+  - **Strict single-timeline clock display per active language:** Every time value displayed to customers, managers, or in receipts/notifications/reservations MUST follow the active language's clock convention and MUST NEVER show conflicting dual times (e.g., showing `10:30 ጥዋት` alongside `ከጠዋቱ 4:30` for the same timestamp):
+    - **English mode (`en`):** Worldwide standard 12-hour `AM`/`PM` format in East Africa Time (`EAT`, UTC+3), e.g., `10:30 AM`, `3:33 PM`, opening hours `7:00 AM – 9:00 PM`.
+    - **Amharic mode (`am`):** Traditional Ethiopian 12-hour clock (`6`-hour dawn offset where `6:00 AM = 12:00`, `7:00 AM = ከጠዋቱ 1:00`, `10:30 AM = ከጠዋቱ 4:30`, `3:33 PM = ከሰዓት 9:33`, `9:00 PM = ከምሽቱ 3:00`). Browser `toLocaleString('am-ET', ...)` / `toLocaleTimeString('am-ET', ...)` MUST NEVER be used to format clock hours because they output Gregorian hours (`10:30 ጥዋት`) instead of Ethiopian hours (`ከጠዋቱ 4:30`).
+    - All timestamps are stored canonically in UTC/ISO on the backend and converted purely in the presentation helper (`formatTimeForLanguage` / `formatDateTimeForLanguage` / `formatOpeningHoursDisplay`) when switching between English and Amharic.
 - **Platforms:** modern mobile browsers, desktop browsers, installable PWA.
 
 ---
@@ -386,7 +391,7 @@ Base path `/api/v1/`, JSON, consistent error format `{ "error": { "code": "...",
 | NFR-6 | Compatibility | Latest two versions of Chrome, Safari, Firefox, Edge; Android 8+ and iOS 15+ browsers |
 | NFR-7 | Accessibility | WCAG 2.1 AA |
 | NFR-8 | Maintainability | Readable code standards (Section 13), 80%+ test coverage on business logic |
-| NFR-9 | Localization | UTF-8, Amharic-ready text, Ethiopian time zone (EAT, UTC+3), ETB formatting |
+| NFR-9 | Localization | UTF-8, Amharic-ready text, Ethiopian time zone (EAT, UTC+3), ETB formatting, and strict language-matched clock rule (BR-T1: Standard `AM`/`PM` in English, Traditional Ethiopian 6-hour-offset clock in Amharic; never display dual/contradictory times) |
 | NFR-10 | Data retention | Orders kept at least 5 years; logs 90 days |
 | NFR-11 | Observability | Structured logs, error tracking (e.g., Sentry), uptime monitoring |
 | NFR-12 | Recoverability | Backups daily; recovery within 4 hours |
@@ -509,3 +514,17 @@ Base path `/api/v1/`, JSON, consistent error format `{ "error": { "code": "...",
 4. Who delivers: own riders or a third party?
 5. Is Amharic needed at launch?
 6. Will staff use a tablet or printer in the kitchen?
+
+---
+
+## 20. Operational Business Rules & Regression Guardrails
+
+This section documents critical business rules implemented across the system so future changes do not reintroduce past defects, and anyone debugging a regression can immediately recognize the symptom and inspect the exact enforcement files.
+
+| ID | Rule Summary | How to Recognize a Regression (Symptom) | Exact Enforcement Locations |
+| --- | --- | --- | --- |
+| **BR-T1** | **Single-Timeline Clock per Language:** English (`en`) shows worldwide 12-hour `AM`/`PM` in EAT (e.g., `10:30 AM`, `3:33 PM`); Amharic (`am`) shows Ethiopian 6-hour-offset time (e.g., `ከጠዋቱ 4:30`, `ከሰዓት 9:33`). Never mix Gregorian hours with Amharic labels or display dual conflicting times. | Cards, trackers, notifications, or receipts show Western hours with Amharic words (e.g., `10:30 ጥዋት`) or render two different times together (e.g., `10:30 ጥዋት` plus `🇪🇹 ከጠዋቱ 4:30`). | `frontend/src/utils/ethiopianTime.ts` (`formatTimeForLanguage`, `formatDateForLanguage`, `formatDateTimeForLanguage`, `formatOpeningHoursDisplay`), `frontend/src/app/page.tsx`, `frontend/src/app/account/page.tsx`, `frontend/src/app/manager/page.tsx`, `frontend/src/components/OrderTracker.tsx`, `frontend/src/components/NotificationsDropdown.tsx`, `frontend/src/components/ReceiptModal.tsx`, `frontend/src/components/ReservationCalendarPicker.tsx` |
+| **BR-C1** | **Cart Isolation & No Automatic Add/Merge:** Cart items are added only on explicit customer action. Signing in or verifying phone OTP clears `localStorage` (`artisanal-reserve:guest-cart`) and loads only the account's own saved cart instead of auto-merging guest items (`POST /api/v1/cart/merge/`). Logging out clears `artisanal-reserve:guest-cart`. Placing an order clears both server and client carts cleanly. | Customer sees items in their cart immediately after login, OTP checkout, or page refresh without adding them; or quantities double in dev mode (`StrictMode`). | `frontend/src/lib/cart.ts` (`useCart`, `syncGuestCart`, `clearCart`, `clearLocalCart`, `isSignedInRef`), `frontend/src/context/AuthContext.tsx` (`logout`), `frontend/src/app/page.tsx` (`handleClearCart`), `frontend/src/app/account/page.tsx`, `frontend/src/components/CartDrawer.tsx`, `backend/apps/orders/views.py` (`OrderViewSet.create`) |
+| **BR-AI1** | **Assistant Buna Hub Domain Boundary & Language Match:** The AI assistant answers only questions about Buna Hub (Coffee House): menu, food and drinks, prices, opening hours, orders, and table reservations. Off-topic/trivia queries (e.g., `"what is the capital city of ethiopia"`) must return the Buna Hub-only refusal and never trigger KnowledgeBase brewing/origin articles or LLM hallucination. Domain hint matching must use word boundaries (never substring matches like `'hi'` inside `'ethiopia'`). | Off-topic questions return a coffee guide (such as Geisha micro-lots), answer general trivia/math, or reply in Amharic to an English question (or vice versa). | `backend/apps/assistant/retriever.py` (`has_domain_scope_hint`, `DOMAIN_SCOPE_PHRASES`, `OFF_TOPIC_PATTERNS`, `GENERIC_KB_TOKENS`, `is_out_of_scope`, `search_knowledge_base`, `detect_language`, `is_transliterated_amharic`), `backend/apps/assistant/lexicon.py` (`OUT_OF_SCOPE`), `backend/apps/assistant/responder.py` (`_out_of_scope`), `backend/apps/assistant/engine.py` (`_can_answer_fast_deterministically`, `answer_query`), `frontend/src/components/AssistantChat.tsx` (`detectQueryLanguageClient`) |
+| **BR-R1** | **Operating Hours, 28-Day Reservation Limit & OTP Verification:** Store operates Mon–Thu `7:00 AM – 9:00 PM`, Fri–Sat `7:00 AM – 10:00 PM`, Sun `8:00 AM – 9:00 PM` EAT (UTC+3). Advance table bookings are capped at `28` days; parties over `6` must call the cafe. Checkout and reservation creation require verified Ethiopian phone OTP (`+2519...`/`+2517...`), and fallback OTP notices show clean user messaging (`debug_otp` / `sms_note`) without exposing raw vendor regulatory links. | Store allows orders/bookings outside hours or beyond 28 days, allows unverified guest bookings directly into admin queue, or displays raw SMS provider URLs in OTP hints. | `backend/apps/orders/models.py` (`RestaurantSettings.is_store_within_operating_hours`, `is_currently_open`), `backend/apps/orders/views.py`, `backend/apps/assistant/reservations.py` (`DEFAULT_MAX_ADVANCE_DAYS = 28`), `backend/api/views.py` (`TableReservationViewSet`), `backend/apps/accounts/views.py` (`debug_otp`, `sms_note`), `frontend/src/app/page.tsx` (`MAX_RESERVATION_DAYS = 28`), `frontend/src/components/ReservationCalendarPicker.tsx`, `frontend/src/components/PhoneVerificationModal.tsx` |
+| **BR-L1** | **Bilingual UI & Mobile Usability Consistency:** English mode keeps strictly English labels (`Cart`, `Sign In`, `Ask Assistant`); Amharic mode uses natural Ethiopic script (`ቅርጫት` for cart, localized months/weekdays without text collision). Interactive pills (`Delivery`, `Store Pickup`, `Dine-In / Reserved Table`) and buttons remain sized cleanly for mobile viewports. | English UI shows Amharic labels (`Bunan Teyk`) or alternate terms (`Basket`/`Login`), Amharic cart shows `ጋሪ` instead of `ቅርጫት`, or mobile calendar/button/pill layouts overflow or overlap. | `frontend/src/utils/translations.ts`, `frontend/src/components/CartDrawer.tsx`, `frontend/src/components/ReservationCalendarPicker.tsx`, `frontend/src/components/AssistantChat.tsx`, `frontend/src/app/page.tsx` |
