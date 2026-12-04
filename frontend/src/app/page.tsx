@@ -1683,7 +1683,7 @@ export default function Home() {
 
                 {/* ======================= FOOTER ======================= */}
                 <footer className="mt-10 bg-[var(--bg-deep)] border-t border-[var(--border)]">
-                    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 pt-14 pb-8">
+                    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 pt-14 pb-28 md:pb-12">
                         <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
                             <div>
                                 <div className="flex items-center gap-2.5">
@@ -1975,6 +1975,73 @@ export default function Home() {
                     </div>
                 </footer>
             </div>
+
+            {/* Mobile Sticky Bottom Navigation Bar (matches /account & /manager ergonomics) */}
+            <nav
+                aria-label={t('Mobile navigation')}
+                className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-surface-2/95 backdrop-blur-md border-t border-[var(--border)] px-1.5 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] flex items-center justify-around shadow-2xl"
+            >
+                <a
+                    href="#menu"
+                    className="flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[10.5px] font-semibold text-[var(--muted)] hover:text-[var(--accent)] active:scale-95 transition-all"
+                >
+                    <i className="ph ph-book-open text-[20px] mb-0.5"></i>
+                    <span className="truncate max-w-[64px]">{t('Menu')}</span>
+                </a>
+                <a
+                    href="#visit"
+                    className="flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[10.5px] font-semibold text-[var(--muted)] hover:text-[var(--accent)] active:scale-95 transition-all"
+                >
+                    <i className="ph ph-calendar-check text-[20px] mb-0.5"></i>
+                    <span className="truncate max-w-[64px]">{t('Book')}</span>
+                </a>
+                <a
+                    href="#track"
+                    className="flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[10.5px] font-semibold text-[var(--muted)] hover:text-[var(--accent)] active:scale-95 transition-all"
+                >
+                    <i className="ph ph-magnifying-glass text-[20px] mb-0.5"></i>
+                    <span className="truncate max-w-[64px]">{t('Track')}</span>
+                </a>
+                <button
+                    type="button"
+                    onClick={() => setIsCartOpen(true)}
+                    className="relative flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[10.5px] font-semibold text-[var(--muted)] hover:text-[var(--accent)] active:scale-95 transition-all cursor-pointer"
+                >
+                    <i className="ph ph-shopping-bag-open text-[20px] mb-0.5"></i>
+                    <span className="truncate max-w-[64px]">{t('Cart')}</span>
+                    {totalCartCount > 0 && (
+                        <span className="absolute top-0.5 right-3 min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[9.5px] font-bold flex items-center justify-center shadow-sm">
+                            {totalCartCount}
+                        </span>
+                    )}
+                </button>
+                {isStaff ? (
+                    <Link
+                        href="/manager"
+                        className="flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[10.5px] font-bold text-[var(--accent)] bg-[var(--accent-soft)]/60 active:scale-95 transition-all"
+                    >
+                        <i className="ph ph-gauge text-[20px] mb-0.5"></i>
+                        <span className="truncate max-w-[64px]">{t('Dashboard')}</span>
+                    </Link>
+                ) : user ? (
+                    <Link
+                        href="/account?tab=orders"
+                        className="flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[10.5px] font-semibold text-[var(--muted)] hover:text-[var(--accent)] active:scale-95 transition-all"
+                    >
+                        <i className="ph ph-receipt text-[20px] mb-0.5"></i>
+                        <span className="truncate max-w-[64px]">{t('My Orders')}</span>
+                    </Link>
+                ) : (
+                    <button
+                        type="button"
+                        onClick={() => { setInitialAuthMode('LOGIN'); setIsAuthModalOpen(true); }}
+                        className="flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[10.5px] font-semibold text-[var(--muted)] hover:text-[var(--accent)] active:scale-95 transition-all cursor-pointer"
+                    >
+                        <i className="ph ph-user-circle text-[20px] mb-0.5"></i>
+                        <span className="truncate max-w-[64px]">{t('Sign In')}</span>
+                    </button>
+                )}
+            </nav>
 
             {/* Auth and Cart Modals */}
             <AuthModal

@@ -769,32 +769,46 @@ export default function CartDrawer({
                   </div>
                 )}
 
-                {/* Fulfillment: delivery, pickup at the counter, or a table */}
+                {/* Fulfillment: Delivery & Store Pickup on one row, Dine-In / Reserved Table below */}
                 <div className="space-y-2">
                   <span className="text-[10px] uppercase tracking-[0.08em] text-[var(--muted)] font-bold">
                     {t('How would you like it?')}
                   </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {([
-                      { value: 'DELIVERY', label: t('Delivery'), icon: 'ph-moped' },
-                      { value: 'PICKUP', label: t('Store Pickup'), icon: 'ph-storefront' },
-                      { value: 'DINE_IN', label: t('Dine-In / Reserved Table'), icon: 'ph-fork-knife' },
-                    ] as { value: OrderType; label: string; icon: string }[]).map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => setOrderType(option.value)}
-                        aria-pressed={orderType === option.value}
-                        className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-full border text-[11px] font-semibold leading-none transition-all cursor-pointer ${
-                          orderType === option.value
-                            ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] shadow-sm'
-                            : 'bg-surface text-[var(--muted)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
-                        }`}
-                      >
-                        <i className={`ph ${option.icon} text-[13px] shrink-0`}></i>
-                        <span className="whitespace-nowrap">{option.label}</span>
-                      </button>
-                    ))}
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {([
+                        { value: 'DELIVERY', label: t('Delivery'), icon: 'ph-moped' },
+                        { value: 'PICKUP', label: t('Store Pickup'), icon: 'ph-storefront' },
+                      ] as { value: OrderType; label: string; icon: string }[]).map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => setOrderType(option.value)}
+                          aria-pressed={orderType === option.value}
+                          className={`w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-full border text-[11.5px] font-semibold leading-none transition-all active:scale-[0.98] cursor-pointer ${
+                            orderType === option.value
+                              ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] shadow-sm'
+                              : 'bg-surface text-[var(--muted)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                          }`}
+                        >
+                          <i className={`ph ${option.icon} text-[14px] shrink-0`}></i>
+                          <span className="truncate">{option.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOrderType('DINE_IN')}
+                      aria-pressed={orderType === 'DINE_IN'}
+                      className={`w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-full border text-[11.5px] font-semibold leading-none transition-all active:scale-[0.98] cursor-pointer ${
+                        orderType === 'DINE_IN'
+                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)] shadow-sm'
+                          : 'bg-surface text-[var(--muted)] border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                      }`}
+                    >
+                      <i className="ph ph-fork-knife text-[14px] shrink-0"></i>
+                      <span className="truncate">{t('Dine-In / Reserved Table')}</span>
+                    </button>
                   </div>
                 </div>
 
