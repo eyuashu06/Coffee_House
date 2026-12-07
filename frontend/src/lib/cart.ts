@@ -43,7 +43,7 @@ export interface ServerCart {
   updated_at: string;
 }
 
-/** What the home page keeps for a guest, mirrored to localStorage so a refresh survives. */
+/** What the home page keeps for a guest in the active tab session only. */
 export interface LocalCartLine {
   /** Stable client id so quantity changes can find the line again. */
   lineKey: string;
@@ -55,17 +55,32 @@ export interface LocalCartLine {
   addOns?: CartLineOption[];
 }
 
-const LOCAL_CART_KEY = 'artisanal-reserve:guest-cart';
+const LEGACY_LOCAL_CART_KEY = 'artisanal-reserve:guest-cart';
+const SESSION_CART_KEY = 'artisanal-reserve:guest-cart-session';
+
+function purgeLegacyLocalCart(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(LEGACY_LOCAL_CART_KEY);
+  } catch {
+    // ignore storage access errors
+  }
+}
 
 export function localCartKey(): string | null {
   if (typeof window === 'undefined') return null;
-  return window.localStorage.getItem(LOCAL_CART_KEY);
+  try {
+    return window.sessionStorage.getItem(SESSION_CART_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export function saveLocalCart(lines: LocalCartLine[]): void {
   if (typeof window === 'undefined') return;
+  purgeLegacyLocalCart();
   try {
-    window.localStorage.setItem(LOCAL_CART_KEY, JSON.stringify(lines));
+    window.sessionStorage.setItem(SESSION_CART_KEY, JSON.stringify(lines));
   } catch {
     // Private mode / quota: the cart simply stays in memory for this page.
   }
@@ -73,8 +88,11 @@ export function saveLocalCart(lines: LocalCartLine[]): void {
 
 export function readLocalCart(): LocalCartLine[] {
   if (typeof window === 'undefined') return [];
+  // Always clear any stale guest-cart left in persistent localStorage so old items
+  // never reappear by default on unsigned-in visits.
+  purgeLegacyLocalCart();
   try {
-    const raw = window.localStorage.getItem(LOCAL_CART_KEY);
+    const raw = window.sessionStorage.getItem(SESSION_CART_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as LocalCartLine[]) : [];
@@ -85,7 +103,12 @@ export function readLocalCart(): LocalCartLine[] {
 
 export function clearLocalCart(): void {
   if (typeof window === 'undefined') return;
-  window.localStorage.removeItem(LOCAL_CART_KEY);
+  purgeLegacyLocalCart();
+  try {
+    window.sessionStorage.removeItem(SESSION_CART_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export interface UseCartResult {
