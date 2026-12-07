@@ -959,10 +959,12 @@ export default function Home() {
                                 )}
                             </button>
                             <NotificationsDropdown />
-                            <ProfileDropdown
-                                onOpenSignIn={() => { setInitialAuthMode('LOGIN'); setIsAuthModalOpen(true); }}
-                                onOpenSignUp={() => { setInitialAuthMode('REGISTER'); setIsAuthModalOpen(true); }}
-                            />
+                            <div className="hidden md:flex shrink-0">
+                                <ProfileDropdown
+                                    onOpenSignIn={() => { setInitialAuthMode('LOGIN'); setIsAuthModalOpen(true); }}
+                                    onOpenSignUp={() => { setInitialAuthMode('REGISTER'); setIsAuthModalOpen(true); }}
+                                />
+                            </div>
                         </div>
                     </div>
                 </header>
@@ -2025,11 +2027,11 @@ export default function Home() {
                     </Link>
                 ) : user ? (
                     <Link
-                        href="/account?tab=orders"
+                        href="/account"
                         className="flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[10.5px] font-semibold text-[var(--muted)] hover:text-[var(--accent)] active:scale-95 transition-all"
                     >
-                        <i className="ph ph-receipt text-[20px] mb-0.5"></i>
-                        <span className="truncate max-w-[64px]">{t('My Orders')}</span>
+                        <i className="ph ph-user-circle text-[20px] mb-0.5"></i>
+                        <span className="truncate max-w-[64px]">{t('Account')}</span>
                     </Link>
                 ) : (
                     <button

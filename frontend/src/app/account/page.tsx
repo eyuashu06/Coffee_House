@@ -1094,7 +1094,9 @@ export default function AccountPage() {
               </Link>
             )}
             <NotificationsDropdown />
-            <ProfileDropdown />
+            <div className="hidden md:flex shrink-0">
+              <ProfileDropdown />
+            </div>
           </div>
         </div>
       </header>

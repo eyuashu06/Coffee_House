@@ -1819,11 +1819,10 @@ export default function ManagerDashboard() {
             <span>{isOpen ? t('OPEN') : t('CLOSED')}</span>
           </button>
 
-          {/* Theme, Notifications & Profile Icon Trio in orderly placement */}
+          {/* Theme & Notifications in mobile top bar (profile lives in bottom nav More drawer) */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <ThemeToggle className="h-8 w-8 shrink-0 cursor-pointer" />
             <NotificationsDropdown />
-            <ProfileDropdown isManagerPage={true} />
           </div>
         </div>
       </header>
@@ -5873,6 +5872,28 @@ export default function ManagerDashboard() {
                 <i className="ph ph-storefront text-lg"></i>
                 <span>{t('View Customer Site')}</span>
               </Link>
+
+              <div className="flex items-center gap-2 pt-1">
+                <Link
+                  href="/account?tab=profile"
+                  onClick={() => setIsMobileMoreOpen(false)}
+                  className="flex-1 flex items-center justify-center gap-2 h-11 rounded-[14px] border border-[var(--border)] bg-surface text-[var(--text)] font-semibold text-[13.5px] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+                >
+                  <i className="ph ph-user-gear text-lg"></i>
+                  <span>{t('Profile Settings')}</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    void logout();
+                  }}
+                  className="flex-1 flex items-center justify-center gap-2 h-11 rounded-[14px] border border-red-500/30 bg-red-500/10 text-red-500 dark:text-red-400 font-semibold text-[13.5px] hover:bg-red-500/20 transition-colors cursor-pointer"
+                >
+                  <i className="ph ph-sign-out text-lg"></i>
+                  <span>{t('Sign Out')}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
