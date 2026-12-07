@@ -951,10 +951,10 @@ export default function Home() {
 
                 {/* ======================= NAV ======================= */}
                 <header className="sticky top-0 z-50 glass-bar border-b border-[var(--border)]">
-                    <div className="max-w-[1360px] mx-auto flex items-center justify-between gap-2 sm:gap-3 px-3.5 sm:px-6 h-16">
-                        <Link href="/?welcome=1" className="flex items-center gap-2.5 min-w-0 group">
-                            <span className="w-9 h-9 shrink-0 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)] flex items-center justify-center text-[var(--accent)] text-[16px] group-hover:scale-105 transition-transform"><i className="ph ph-coffee-bean"></i></span>
-                            <span className="font-display text-[18px] sm:text-[21px] tracking-wide truncate max-w-[130px] xs:max-w-[180px] sm:max-w-none">{t(cafeSettings.cafe_name || 'Buna Hub')}</span>
+                    <div className={`max-w-[1360px] mx-auto flex items-center justify-between gap-1.5 sm:gap-3 ${isStaff ? 'px-2.5 sm:px-6' : 'px-3.5 sm:px-6'} h-16`}>
+                        <Link href="/?welcome=1" className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 group">
+                            <span className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)] flex items-center justify-center text-[var(--accent)] text-[15px] sm:text-[16px] group-hover:scale-105 transition-transform"><i className="ph ph-coffee-bean"></i></span>
+                            <span className={`font-display ${isStaff ? 'text-[15px] xs:text-[17px] sm:text-[21px] max-w-[74px] xs:max-w-[120px]' : 'text-[18px] sm:text-[21px] max-w-[130px] xs:max-w-[180px]'} sm:max-w-none tracking-wide truncate`}>{t(cafeSettings.cafe_name || 'Buna Hub')}</span>
                         </Link>
                         <nav className="hidden md:flex items-center gap-6 lg:gap-8 text-[15px] font-medium text-[var(--muted)]">
                             {navLinks.map((link) => (
@@ -963,22 +963,17 @@ export default function Home() {
                             {user && (
                                 <Link className="hover:text-[var(--accent)] transition-colors" href="/account?tab=orders">{t('My Orders')}</Link>
                             )}
-                            {isStaff ? (
-                                <Link className="hover:text-[var(--accent)] text-[var(--accent)] font-semibold transition-colors flex items-center gap-1.5" href="/manager">
-                                    <i className="ph ph-gauge text-[16px]"></i>
-                                    <span>{t('Dashboard')}</span>
-                                </Link>
-                            ) : user ? (
+                            {!isStaff && user && (
                                 <Link className="hover:text-[var(--accent)] transition-colors" href="/account">{t('Dashboard')}</Link>
-                            ) : null}
+                            )}
                         </nav>
-                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                            <ThemeToggle className="flex h-9 w-9 shrink-0 cursor-pointer" />
-                            <LanguageToggle className="flex h-9 px-2 sm:px-3 rounded-full border border-[var(--border)] text-[var(--muted)] text-[12.5px] sm:text-[13.5px] items-center gap-1 sm:gap-1.5 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors shrink-0 cursor-pointer" />
+                        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+                            <ThemeToggle className={`flex ${isStaff ? 'h-8 w-8 sm:h-9 sm:w-9' : 'h-9 w-9'} shrink-0 cursor-pointer`} />
+                            <LanguageToggle className={`flex ${isStaff ? 'h-8 sm:h-9 px-1.5 sm:px-3' : 'h-9 px-2 sm:px-3'} rounded-full border border-[var(--border)] text-[var(--muted)] text-[12px] sm:text-[13.5px] items-center gap-1 sm:gap-1.5 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors shrink-0 cursor-pointer`} />
                             <button
                                 type="button"
                                 onClick={() => setIsCartOpen(true)}
-                                className="h-9 px-2.5 sm:px-4 rounded-full border border-[var(--border)] text-[13px] sm:text-[14px] flex items-center gap-1 sm:gap-1.5 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors shrink-0 cursor-pointer"
+                                className={`${isStaff ? 'h-8 sm:h-9 px-2 sm:px-4' : 'h-9 px-2.5 sm:px-4'} rounded-full border border-[var(--border)] text-[13px] sm:text-[14px] flex items-center gap-1 sm:gap-1.5 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors shrink-0 cursor-pointer`}
                                 aria-label={t('Open cart')}
                             >
                                 <i className="ph ph-shopping-bag-open text-[16px]"></i>
@@ -990,12 +985,30 @@ export default function Home() {
                                 )}
                             </button>
                             <NotificationsDropdown />
-                            <div className="hidden md:flex shrink-0">
-                                <ProfileDropdown
-                                    onOpenSignIn={() => { setInitialAuthMode('LOGIN'); setIsAuthModalOpen(true); }}
-                                    onOpenSignUp={() => { setInitialAuthMode('REGISTER'); setIsAuthModalOpen(true); }}
-                                />
-                            </div>
+                            {isStaff ? (
+                                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                                    <Link
+                                        href="/manager"
+                                        aria-label={t('Dashboard')}
+                                        title={t('Manager Dashboard')}
+                                        className="h-8 sm:h-9 w-8 sm:w-auto sm:px-3.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] font-bold text-[12.5px] sm:text-[13.5px] flex items-center justify-center gap-1.5 hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)] transition-all shrink-0"
+                                    >
+                                        <i className="ph ph-gauge text-[16px]"></i>
+                                        <span className="hidden sm:inline">{t('Dashboard')}</span>
+                                    </Link>
+                                    <ProfileDropdown
+                                        onOpenSignIn={() => { setInitialAuthMode('LOGIN'); setIsAuthModalOpen(true); }}
+                                        onOpenSignUp={() => { setInitialAuthMode('REGISTER'); setIsAuthModalOpen(true); }}
+                                    />
+                                </div>
+                            ) : (
+                                <div className="hidden md:flex shrink-0">
+                                    <ProfileDropdown
+                                        onOpenSignIn={() => { setInitialAuthMode('LOGIN'); setIsAuthModalOpen(true); }}
+                                        onOpenSignUp={() => { setInitialAuthMode('REGISTER'); setIsAuthModalOpen(true); }}
+                                    />
+                                </div>
+                            )}
                         </div>
                     </div>
                 </header>
@@ -2035,19 +2048,6 @@ export default function Home() {
                     <i className="ph ph-magnifying-glass text-[20px] mb-0.5"></i>
                     <span className="truncate max-w-[64px]">{t('Track')}</span>
                 </a>
-                <button
-                    type="button"
-                    onClick={() => setIsCartOpen(true)}
-                    className="relative flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[10.5px] font-semibold text-[var(--muted)] hover:text-[var(--accent)] active:scale-95 transition-all cursor-pointer"
-                >
-                    <i className="ph ph-shopping-bag-open text-[20px] mb-0.5"></i>
-                    <span className="truncate max-w-[64px]">{t('Cart')}</span>
-                    {totalCartCount > 0 && (
-                        <span className="absolute top-0.5 right-3 min-w-[17px] h-[17px] px-1 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[9.5px] font-bold flex items-center justify-center shadow-sm">
-                            {totalCartCount}
-                        </span>
-                    )}
-                </button>
                 {isStaff ? (
                     <Link
                         href="/manager"
