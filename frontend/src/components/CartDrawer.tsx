@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useCafe } from '../context/CafeContext';
 import { apiFetch } from '../lib/api';
+import { saveTrackedOrderCode } from '../lib/trackedCodes';
 import AuthModal from './AuthModal';
 import PaymentModal from './PaymentModal';
 import PhoneVerificationModal from './PhoneVerificationModal';
@@ -277,9 +278,10 @@ export default function CartDrawer({
           setUser(orderData.user);
         }
         const orderNumber = orderData.order_number || `ORD-${orderData.id}`;
-        try {
-          localStorage.setItem('last_tracked_order', orderNumber);
-        } catch {}
+        const orderUserId = orderData.user?.id ?? effectiveUser?.id;
+        if (orderUserId) {
+          saveTrackedOrderCode(orderUserId, orderNumber);
+        }
         setActiveOrder({
           id: orderData.id,
           orderNumber,

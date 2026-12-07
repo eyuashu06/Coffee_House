@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { apiFetch, onSessionGone } from '../lib/api';
 import { clearLocalCart } from '../lib/cart';
+import { clearTrackedCodes } from '../lib/trackedCodes';
 
 export interface User {
   id: number;
@@ -292,6 +293,7 @@ function formatAuthError(data: any, fallback: string): string {
       console.error('Logout error:', e);
     } finally {
       clearLocalCart();
+      clearTrackedCodes(userRef.current?.id);
       setSessionExpired(false);
       setUser(null);
       if (typeof window !== 'undefined') {
