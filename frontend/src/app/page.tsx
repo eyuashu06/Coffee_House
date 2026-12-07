@@ -15,6 +15,13 @@ import Slideshow, { Slide } from '../components/Slideshow';
 import Reveal from '../components/Reveal';
 import { apiFetch } from '../lib/api';
 import { useCart, readLocalCart, saveLocalCart, clearLocalCart } from '../lib/cart';
+import {
+    purgeLegacyTrackedCodes,
+    readTrackedCodes,
+    saveTrackedReservationCode,
+    TRACKED_CODES_EVENT,
+    TrackedCodes,
+} from '../lib/trackedCodes';
 import Link from 'next/link';
 import EthiopianPhoneInput, { extractEthiopianDigits } from '../components/EthiopianPhoneInput';
 import ReservationCalendarPicker, { formatReservationDateDisplay } from '../components/ReservationCalendarPicker';
@@ -160,6 +167,7 @@ function Kicker({ children }: { children: React.ReactNode }) {
 export default function Home() {
     const router = useRouter();
     const { user, loading: authLoading, logout, sendPhoneOTP } = useAuth();
+    const isSignedIn = !!user && !authLoading;
     const isStaff = user?.role === 'ADMIN' || user?.role === 'MANAGER';
     const { t, language, tCategory, tItem, tItemDescription, locale } = useLanguage();
     const { settings: cafeSettings, locations: cafeLocations, events: liveEvents, primaryLocation } = useCafe();
@@ -222,19 +230,36 @@ export default function Home() {
     const [trackLink, setTrackLink] = useState<{ text: string; href: string } | null>(null);
     const [trackAuthPrompt, setTrackAuthPrompt] = useState(false);
     const [isTracking, setIsTracking] = useState(false);
-    const [recentCodes, setRecentCodes] = useState<{ order?: string; reservation?: string }>({});
+    const [recentCodes, setRecentCodes] = useState<TrackedCodes>({});
+    const wasSignedInRef = useRef(false);
 
     const refreshRecentCodes = useCallback(() => {
         if (typeof window === 'undefined') return;
-        try {
-            const ord = localStorage.getItem('last_tracked_order') || undefined;
-            const res = localStorage.getItem('last_tracked_reservation') || undefined;
-            setRecentCodes({ order: ord, reservation: res });
-        } catch {}
-    }, []);
+        purgeLegacyTrackedCodes();
+        if (!isSignedIn || !user?.id) {
+            setRecentCodes({});
+            return;
+        }
+        setRecentCodes(readTrackedCodes(user.id));
+    }, [isSignedIn, user?.id]);
 
     useEffect(() => {
         refreshRecentCodes();
+        if (wasSignedInRef.current && !isSignedIn) {
+            setTrackCode('');
+            setTrackDetails(null);
+            setTrackResult(null);
+            setTrackLink(null);
+            setTrackAuthPrompt(false);
+        }
+        wasSignedInRef.current = isSignedIn;
+    }, [refreshRecentCodes, isSignedIn]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const onUpdated = () => refreshRecentCodes();
+        window.addEventListener(TRACKED_CODES_EVENT, onUpdated);
+        return () => window.removeEventListener(TRACKED_CODES_EVENT, onUpdated);
     }, [refreshRecentCodes]);
 
     const runTrackerLookup = useCallback(async (rawCode: string, explicitMode?: 'ORDER' | 'RESERVATION') => {
@@ -358,8 +383,7 @@ export default function Home() {
     }, [refreshRecentCodes, runTrackerLookup]);
 
     // Signed-in customers get a cart in the database (it survives a refresh, a closed
-    // tab and a second device). Guests keep theirs locally and it is merged at sign-in.
-    const isSignedIn = !!user && !authLoading;
+    // tab and a second device). Guests keep theirs locally in the active tab session.
     const { cart: serverCart, addLine: addServerLine, setQuantity: setServerQuantity,
             removeLine: removeServerLine, clearCart: clearServerCart, syncGuestCart } =
         useCart(isSignedIn);
@@ -442,7 +466,10 @@ export default function Home() {
         handleBookingFieldChange('date_time', combined);
     };
 
-    const executeReservation = async (dataToSubmit: typeof bookingData) => {
+    const executeReservation = async (
+        dataToSubmit: typeof bookingData,
+        overrideUser?: { id?: number } | null
+    ) => {
         if (isSubmittingReservationRef.current) return false;
         isSubmittingReservationRef.current = true;
         setBookingStatus('LOADING');
@@ -465,9 +492,13 @@ export default function Home() {
                     const created = await res.json();
                     const code = typeof created?.order_code === 'string' ? created.order_code : null;
                     setBookingCode(code);
-                    if (code && typeof window !== 'undefined') {
-                        try { localStorage.setItem('last_tracked_reservation', code); } catch {}
-                        refreshRecentCodes();
+                    const reservationUserId =
+                        (typeof created?.user === 'number' ? created.user : created?.user?.id) ??
+                        overrideUser?.id ??
+                        user?.id;
+                    if (code && reservationUserId) {
+                        saveTrackedReservationCode(reservationUserId, code);
+                        setRecentCodes(readTrackedCodes(reservationUserId));
                     }
                 } catch {
                     setBookingCode(null);
@@ -538,12 +569,12 @@ export default function Home() {
         }
     };
 
-    const handleReservationOtpVerified = async (_verifiedUser: any) => {
+    const handleReservationOtpVerified = async (verifiedUser: any) => {
         setIsReservationOtpOpen(false);
         const pendingPayload = pendingOtpReservationRef.current;
         pendingOtpReservationRef.current = null;
         if (pendingPayload) {
-            await executeReservation(pendingPayload);
+            await executeReservation(pendingPayload, verifiedUser);
         }
     };
 
@@ -1757,7 +1788,7 @@ export default function Home() {
                                         type="button"
                                         onClick={() => {
                                             setTrackMode('ORDER');
-                                            if (!trackCode && recentCodes.order) setTrackCode(recentCodes.order);
+                                            if (!trackCode && isSignedIn && recentCodes.order) setTrackCode(recentCodes.order);
                                         }}
                                         className={`h-8 px-3.5 rounded-full text-[12.5px] font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
                                             trackMode === 'ORDER'
@@ -1772,7 +1803,7 @@ export default function Home() {
                                         type="button"
                                         onClick={() => {
                                             setTrackMode('RESERVATION');
-                                            if (!trackCode && recentCodes.reservation) setTrackCode(recentCodes.reservation);
+                                            if (!trackCode && isSignedIn && recentCodes.reservation) setTrackCode(recentCodes.reservation);
                                         }}
                                         className={`h-8 px-3.5 rounded-full text-[12.5px] font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
                                             trackMode === 'RESERVATION'
@@ -1785,8 +1816,8 @@ export default function Home() {
                                     </button>
                                 </div>
 
-                                {/* Quick-copy & check bar for recent IDs from this browser */}
-                                {(recentCodes.order || recentCodes.reservation) && (
+                                {/* Quick-copy & check bar for recent IDs from this signed-in user */}
+                                {isSignedIn && (recentCodes.order || recentCodes.reservation) && (
                                     <div className="mt-2.5 flex flex-wrap items-center gap-2">
                                         {recentCodes.order && (
                                             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-2 border border-[var(--border)] text-[11px]">
