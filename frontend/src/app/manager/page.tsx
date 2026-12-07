@@ -1789,27 +1789,28 @@ export default function ManagerDashboard() {
       </aside>
 
       {/* MOBILE STICKY TOP APP BAR */}
-      <header className="md:hidden sticky top-0 z-40 bg-surface-2/95 backdrop-blur-md border-b border-[var(--border)] px-3.5 h-14 flex items-center justify-between shrink-0">
-        <Link href="/?welcome=1" className="flex items-center gap-2 group min-w-0">
+      <header className="md:hidden sticky top-0 z-40 bg-surface-2/95 backdrop-blur-md border-b border-[var(--border)] px-2.5 sm:px-3.5 h-14 flex items-center justify-between gap-1.5 shrink-0">
+        <Link href="/?welcome=1" className="flex items-center gap-1.5 sm:gap-2 group min-w-0">
           <span className="w-8 h-8 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)] flex items-center justify-center text-[var(--accent)] text-[15px] shrink-0">
             <i className="ph ph-coffee-bean"></i>
           </span>
           <div className="min-w-0">
-            <span className="font-display text-[17px] font-bold tracking-wide truncate block leading-tight text-[var(--text)]">
+            <span className="font-display text-[15.5px] sm:text-[17px] font-bold tracking-wide truncate block leading-tight text-[var(--text)]">
               {t('Manager')}
             </span>
-            <span className="text-[11px] text-[var(--muted)] flex items-center gap-1 leading-tight">
-              <i className="ph ph-storefront"></i> {t('Customer Site')}
+            <span className="text-[10.5px] sm:text-[11px] text-[var(--muted)] flex items-center gap-1 leading-tight truncate">
+              <i className="ph ph-storefront shrink-0"></i>
+              <span className="truncate">{t('Customer Site')}</span>
             </span>
           </div>
         </Link>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {/* Quick Store Open/Close Status Pill */}
           <button
             type="button"
             onClick={toggleStoreStatus}
-            className={`h-8 px-2.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer shrink-0 ${
+            className={`h-8 px-2 sm:px-2.5 rounded-full text-[10.5px] sm:text-[11px] font-bold flex items-center gap-1 sm:gap-1.5 transition-all shadow-sm cursor-pointer shrink-0 ${
               isOpen
                 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
                 : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30'
@@ -1819,10 +1820,25 @@ export default function ManagerDashboard() {
             <span>{isOpen ? t('OPEN') : t('CLOSED')}</span>
           </button>
 
-          {/* Theme & Notifications in mobile top bar (profile lives in bottom nav More drawer) */}
+          {/* Theme, Notifications, Dashboard & Profile Icon Pair */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <ThemeToggle className="h-8 w-8 shrink-0 cursor-pointer" />
             <NotificationsDropdown />
+            <button
+              type="button"
+              onClick={() => setActiveTab('dashboard')}
+              aria-label={t('Dashboard')}
+              title={t('Dashboard')}
+              className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-full border text-[12px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0 ${
+                activeTab === 'dashboard'
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                  : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+              }`}
+            >
+              <i className="ph ph-gauge text-[16px]"></i>
+              <span className="hidden sm:inline">{t('Dashboard')}</span>
+            </button>
+            <ProfileDropdown isManagerPage={true} />
           </div>
         </div>
       </header>
@@ -1861,6 +1877,18 @@ export default function ManagerDashboard() {
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <ThemeToggle className="h-9 w-9 shrink-0 cursor-pointer" />
               <NotificationsDropdown />
+              <button
+                type="button"
+                onClick={() => setActiveTab('dashboard')}
+                className={`h-9 px-3 rounded-full border text-[12.5px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'dashboard'
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                    : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                }`}
+              >
+                <i className="ph ph-gauge text-[15px]"></i>
+                <span>{t('Dashboard')}</span>
+              </button>
               <ProfileDropdown isManagerPage={true} />
             </div>
           </div>

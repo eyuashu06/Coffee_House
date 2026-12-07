@@ -1087,16 +1087,20 @@ export default function AccountPage() {
               <i className="ph ph-storefront text-[16px]"></i>
               <span>{t('Store')}</span>
             </Link>
-            {isStaff && (
-              <Link href="/manager" className="h-9 px-3 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] font-bold text-[12.5px] sm:text-[13px] flex items-center gap-1.5 hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)] transition-all shrink-0" title={t('Manager Dashboard')}>
-                <i className="ph ph-gauge text-[15px]"></i>
-                <span className="hidden sm:inline">{t('Dashboard')}</span>
-              </Link>
-            )}
             <NotificationsDropdown />
-            <div className="hidden md:flex shrink-0">
-              <ProfileDropdown />
-            </div>
+            {isStaff ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Link href="/manager" className="h-9 px-2.5 sm:px-3 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] font-bold text-[12.5px] sm:text-[13px] flex items-center gap-1.5 hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)] transition-all shrink-0" title={t('Manager Dashboard')} aria-label={t('Dashboard')}>
+                  <i className="ph ph-gauge text-[15px]"></i>
+                  <span className="hidden sm:inline">{t('Dashboard')}</span>
+                </Link>
+                <ProfileDropdown />
+              </div>
+            ) : (
+              <div className="hidden md:flex shrink-0">
+                <ProfileDropdown />
+              </div>
+            )}
           </div>
         </div>
       </header>
