@@ -6,7 +6,7 @@ import OrderTracker from '../../components/OrderTracker';
 import ReceiptModal from '../../components/ReceiptModal';
 import PaymentModal from '../../components/PaymentModal';
 import CartDrawer, { CartItem } from '../../components/CartDrawer';
-import { useCart, readLocalCart } from '../../lib/cart';
+import { useCart, readLocalCart, MAX_CART_ITEM_QUANTITY } from '../../lib/cart';
 import Link from 'next/link';
 import ThemeToggle from '../../components/ThemeToggle';
 import LanguageToggle from '../../components/LanguageToggle';
@@ -238,7 +238,8 @@ export default function AccountPage() {
   const handleDrawerUpdateQty = (index: number, delta: number) => {
     const item = drawerCartItems[index];
     if (user && item?.serverLineId) {
-      const newQty = item.quantity + delta;
+      if (delta > 0 && item.quantity >= MAX_CART_ITEM_QUANTITY) return;
+      const newQty = Math.min(MAX_CART_ITEM_QUANTITY, item.quantity + delta);
       if (newQty <= 0) {
         void removeLine(item.serverLineId);
       } else {

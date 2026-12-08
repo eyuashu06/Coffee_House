@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useCafe } from '../context/CafeContext';
 import { apiFetch } from '../lib/api';
+import { MAX_CART_ITEM_QUANTITY } from '../lib/cart';
 import { saveTrackedOrderCode } from '../lib/trackedCodes';
 import AuthModal from './AuthModal';
 import PaymentModal from './PaymentModal';
@@ -631,9 +632,10 @@ export default function CartDrawer({
                       -
                     </button>
                     <span className="text-xs font-bold text-[var(--text)] min-w-[14px] text-center">{item.quantity}</span>
-                    <button 
+                    <button
                       onClick={() => onUpdateQty(idx, 1)}
-                      className="w-5 h-5 rounded bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-xs font-bold hover:text-[var(--accent)] text-[var(--text)]"
+                      disabled={item.quantity >= MAX_CART_ITEM_QUANTITY}
+                      className="w-5 h-5 rounded bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-xs font-bold hover:text-[var(--accent)] text-[var(--text)] disabled:opacity-40"
                     >
                       +
                     </button>

@@ -143,8 +143,11 @@ class CartApiTests(CartTestBase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_huge_quantity_is_rejected(self):
-        res = self.client.post('/api/v1/cart/items/', {'menu_item_id': self.latte.id, 'quantity': 500}, format='json')
+        res = self.client.post('/api/v1/cart/items/', {'menu_item_id': self.latte.id, 'quantity': 16}, format='json')
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        res_ok = self.client.post('/api/v1/cart/items/', {'menu_item_id': self.latte.id, 'quantity': 15}, format='json')
+        self.assertEqual(res_ok.status_code, status.HTTP_201_CREATED)
 
     def test_changing_quantity_via_patch(self):
         self.client.post('/api/v1/cart/items/', {'menu_item_id': self.latte.id, 'quantity': 1}, format='json')

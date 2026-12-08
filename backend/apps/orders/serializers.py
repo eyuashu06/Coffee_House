@@ -7,6 +7,8 @@ from .models import Order, OrderItem, OrderItemAddOn, DeliveryZone, RestaurantSe
 from apps.menu.models import MenuItem
 from apps.accounts.models import normalize_ethiopian_phone
 
+MAX_ORDER_ITEM_QUANTITY = 15
+
 
 class DeliveryZoneSerializer(serializers.ModelSerializer):
     class Meta:
@@ -46,7 +48,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
     add_ons = OrderItemAddOnSerializer(many=True, required=False)
     item_name = serializers.CharField(required=False, allow_blank=True)
     unit_price_etb = serializers.DecimalField(max_digits=10, decimal_places=2, required=False)
-    quantity = serializers.IntegerField(min_value=1, max_value=100, default=1)
+    quantity = serializers.IntegerField(min_value=1, max_value=MAX_ORDER_ITEM_QUANTITY, default=1)
     # Backend always computes this — never required from frontend
     subtotal_etb = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     temperature = serializers.CharField(required=False, allow_blank=True, allow_null=True)
@@ -456,7 +458,7 @@ class OrderSerializer(serializers.ModelSerializer):
             item_info['item_name'] = 'Artisanal Selection'
 
         item_info['unit_price_etb'] = unit_price
-        qty = item_info.get('quantity') or 1
+        qty = max(1, min(int(item_info.get('quantity') or 1), MAX_ORDER_ITEM_QUANTITY))
         item_info['subtotal_etb'] = unit_price * qty
 
         return {'fields': item_info, 'add_ons': resolved_add_ons}

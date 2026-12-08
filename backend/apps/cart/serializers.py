@@ -6,7 +6,7 @@ from apps.menu.models import MenuItem
 from .models import Cart, CartItem
 
 #: A cart line is only combinable with another when every part of the drink matches.
-MAX_QUANTITY_PER_LINE = 50
+MAX_QUANTITY_PER_LINE = 15
 
 
 class CartItemSerializer(serializers.ModelSerializer):
@@ -93,7 +93,7 @@ class CartItemSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'quantity': ['Order at least one.']})
         if quantity > MAX_QUANTITY_PER_LINE:
             raise serializers.ValidationError(
-                {'quantity': ['That is more than 50 - contact us for a big order.']}
+                {'quantity': [f'That is more than {MAX_QUANTITY_PER_LINE} - contact us for a big order.']}
             )
         attrs['quantity'] = quantity
         return attrs

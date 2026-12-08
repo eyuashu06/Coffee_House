@@ -14,7 +14,7 @@ import { useMenu, MenuItem } from '../context/MenuContext';
 import Slideshow, { Slide } from '../components/Slideshow';
 import Reveal from '../components/Reveal';
 import { apiFetch } from '../lib/api';
-import { useCart, readLocalCart, saveLocalCart, clearLocalCart } from '../lib/cart';
+import { useCart, readLocalCart, saveLocalCart, clearLocalCart, MAX_CART_ITEM_QUANTITY } from '../lib/cart';
 import {
     purgeLegacyTrackedCodes,
     readTrackedCodes,
@@ -773,6 +773,7 @@ export default function Home() {
         variant?: { id: number; name: string; price_modifier_etb: string } | null,
         addOns: { id: number; name: string; price_etb: string }[] = []
     ) => {
+        const safeQuantity = Math.max(1, Math.min(MAX_CART_ITEM_QUANTITY, quantity));
         const newLine: CartItem = {
             lineKey: `guest-${item.id}-${temperature}-${milk}-${variant?.id ?? 'none'}-${addOns.map(a => a.id).sort().join('.')}`,
             coffee: {
@@ -781,7 +782,7 @@ export default function Home() {
                 price: parseFloat(item.base_price_etb ?? item.price),
                 image_url: item.image_url,
             },
-            quantity,
+            quantity: safeQuantity,
             temperature,
             milk,
             variant: variant ?? null,
@@ -792,7 +793,7 @@ export default function Home() {
             // The server merges identical lines itself, so this is a single call.
             void addServerLine({
                 coffee: newLine.coffee,
-                quantity,
+                quantity: safeQuantity,
                 temperature,
                 milk,
                 variant: variant ?? null,
@@ -814,7 +815,9 @@ export default function Home() {
                     index === -1
                         ? [...prev, newLine]
                         : prev.map((existing, idx) =>
-                              idx === index ? { ...existing, quantity: existing.quantity + quantity } : existing
+                              idx === index
+                                  ? { ...existing, quantity: Math.min(MAX_CART_ITEM_QUANTITY, existing.quantity + safeQuantity) }
+                                  : existing
                           );
                 saveLocalCart(next as unknown as Parameters<typeof saveLocalCart>[0]);
                 return next;
@@ -852,7 +855,8 @@ export default function Home() {
     const handleUpdateQty = (index: number, delta: number) => {
         const line = cartItems[index];
         if (!line) return;
-        const nextQty = line.quantity + delta;
+        if (delta > 0 && line.quantity >= MAX_CART_ITEM_QUANTITY) return;
+        const nextQty = Math.min(MAX_CART_ITEM_QUANTITY, line.quantity + delta);
 
         if (isSignedIn && line.serverLineId) {
             // Quantity 0 removes the line; the API treats it that way.

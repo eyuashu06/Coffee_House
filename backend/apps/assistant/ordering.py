@@ -24,7 +24,7 @@ from apps.orders.models import DeliveryZone, Order, RestaurantSettings
 logger = logging.getLogger(__name__)
 
 MAX_LINES_PER_ORDER = 20
-MAX_QUANTITY_PER_LINE = 20
+MAX_QUANTITY_PER_LINE = 15
 
 ORDER_TYPES = {
     'DELIVERY': 'Delivery',

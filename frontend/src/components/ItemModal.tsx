@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { MenuItem } from '../app/page';
 import { useLanguage } from '../context/LanguageContext';
+import { MAX_CART_ITEM_QUANTITY } from '../lib/cart';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 export interface SelectedVariant {
@@ -78,7 +79,7 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
   const birr = language === 'am' ? 'ብር' : 'Br';
 
   const applyQuantity = (next: number) => {
-    const clamped = Math.max(1, Math.min(99, next || 1));
+    const clamped = Math.max(1, Math.min(MAX_CART_ITEM_QUANTITY, next || 1));
     setQuantity(clamped);
     setQuantityText(String(clamped));
   };
@@ -87,7 +88,7 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
     setQuantityText(value);
     const parsed = parseInt(value.replace(/\D/g, ''), 10);
     if (!Number.isNaN(parsed) && parsed > 0) {
-      setQuantity(Math.min(99, parsed));
+      setQuantity(Math.min(MAX_CART_ITEM_QUANTITY, parsed));
     }
   };
 
@@ -276,7 +277,7 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
                   type="number"
                   inputMode="numeric"
                   min={1}
-                  max={99}
+                  max={MAX_CART_ITEM_QUANTITY}
                   value={quantityText}
                   onChange={e => handleQuantityInput(e.target.value)}
                   onBlur={() => applyQuantity(quantity)}
@@ -286,8 +287,9 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
                 <button
                   type="button"
                   onClick={() => applyQuantity(quantity + 1)}
+                  disabled={quantity >= MAX_CART_ITEM_QUANTITY}
                   aria-label={t('Increase quantity')}
-                  className="w-8 h-8 rounded bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+                  className="w-8 h-8 rounded bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors disabled:opacity-40"
                 >
                   +
                 </button>

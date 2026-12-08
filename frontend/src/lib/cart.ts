@@ -10,6 +10,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from './api';
 
+export const MAX_CART_ITEM_QUANTITY = 15;
+
 export interface CartLineOption {
   id: number;
   name: string;
