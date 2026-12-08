@@ -50,6 +50,7 @@ IS_PRODUCTION_RENDER = bool(
     or os.environ.get('PORT') == '10000'
 )
 SECURE_SSL = _env_flag('SECURE_SSL')
+SECURE_CONTENT_TYPE_NOSNIFF = True
 
 if SECURE_SSL:
     SECURE_SSL_REDIRECT = True
