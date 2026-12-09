@@ -714,14 +714,14 @@ export default function PaymentModal({
                       {paymentMethod === 'cbebirr' ? (
                         <span>
                           💡 {language === 'am'
-                            ? 'ሙሉውን የCBE ደረሰኝ ሊንክ (https://mbreciept.cbe.com.et/...) ወይም ኮዱን ብቻ (ለምሳሌ v2-hfHCxNHQzq8MIgKx3LKC) እዚህ መለጠፍ ይችላሉ። በ links.et በቅጽበት ይረጋገጣል!'
-                            : 'Tip: You can paste the full CBE receipt link (https://mbreciept.cbe.com.et/...) or just the code (e.g. v2-hfHCxNHQzq8MIgKx3LKC) for instant verification via links.et!'}
+                            ? 'ሙሉውን የCBE ደረሰኝ ሊንክ (https://mbreciept.cbe.com.et/...) ወይም ኮዱን ብቻ (ለምሳሌ v2-hfHCxNHQzq8MIgKx3LKC) እዚህ መለጠፍ ይችላሉ። በቅጽበት በባንክ ይረጋገጣል!'
+                            : 'Tip: You can paste the full CBE receipt link (https://mbreciept.cbe.com.et/...) or just the code (e.g. v2-hfHCxNHQzq8MIgKx3LKC) for instant bank verification!'}
                         </span>
                       ) : (
                         <span>
                           💡 {language === 'am'
-                            ? 'የተላከውን የማረጋገጫ ኮድ ወይም የደረሰኝ ሊንክ ያስገቡ። በ links.et በኩል በቅጽበት ይረጋገጣል።'
-                            : 'Enter the confirmation code or digital receipt URL for instant verification via links.et.'}
+                            ? 'የተላከውን የማረጋገጫ ኮድ ወይም የደረሰኝ ሊንክ ያስገቡ። በቅጽበት በባንክ ይረጋገጣል።'
+                            : 'Enter the confirmation code or digital receipt URL for instant bank verification.'}
                         </span>
                       )}
                     </div>

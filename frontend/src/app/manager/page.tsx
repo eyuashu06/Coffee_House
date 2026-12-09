@@ -2507,14 +2507,14 @@ export default function ManagerDashboard() {
                                       disabled={isVerifyingBank === order.id}
                                       onClick={() => handleVerifyBankPayment(order, false)}
                                       className="flex-1 h-8 rounded-[9px] bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11.5px] flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer disabled:opacity-50"
-                                      title={t('Verify with Bank (links.et)')}
+                                      title={t('Verify with Bank')}
                                     >
                                       {isVerifyingBank === order.id ? (
                                         <i className="ph ph-spinner animate-spin"></i>
                                       ) : (
                                         <i className="ph ph-shield-check text-base"></i>
                                       )}
-                                      <span>{isVerifyingBank === order.id ? t('Verifying with Bank...') : t('Verify with Bank (links.et)')}</span>
+                                      <span>{isVerifyingBank === order.id ? t('Verifying with Bank...') : t('Verify with Bank')}</span>
                                     </button>
                                     <button
                                       type="button"
@@ -2909,7 +2909,7 @@ export default function ManagerDashboard() {
                                             disabled={isVerifyingBank === order.id}
                                             onClick={() => handleVerifyBankPayment(order, false)}
                                             className="h-8 w-8 rounded-lg bg-sky-600 hover:bg-sky-700 text-white flex items-center justify-center shadow-xs cursor-pointer disabled:opacity-50 transition-all shrink-0"
-                                            title={t('Verify with Bank (links.et)')}
+                                            title={t('Verify with Bank')}
                                           >
                                             {isVerifyingBank === order.id ? (
                                               <i className="ph ph-spinner animate-spin text-sm"></i>
@@ -3210,7 +3210,7 @@ export default function ManagerDashboard() {
                                         )}
                                         {isBankVerified && bVerification && (
                                           <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/20 text-[10.5px] text-emerald-800 dark:text-emerald-300">
-                                            ✓ {t('Verified by links.et at bank source')} ({bVerification.provider || 'Bank'})
+                                            ✓ {t('Verified by Bank at Source')} ({bVerification.provider || 'Bank'})
                                           </div>
                                         )}
                                       </div>
@@ -3255,7 +3255,7 @@ export default function ManagerDashboard() {
                                           {order.status === 'PENDING_PAYMENT' && order.latest_payment?.payment_method === 'cash'
                                             ? `${t('Cash payment on')} ${formatOrderType(order.order_type, t)} — ${t('collect')} ${order.total_amount_etb} ${birr} ${t('and approve below.')}`
                                             : order.status === 'PENDING_PAYMENT'
-                                              ? `${t('Customer submitted transfer reference')} "${order.latest_payment?.transaction_reference || order.latest_payment?.tx_ref}". ${t('Check balance or verify with links.et.')}`
+                                              ? `${t('Customer submitted transfer reference')} "${order.latest_payment?.transaction_reference || order.latest_payment?.tx_ref}". ${t('Check balance or verify with bank.')}`
                                               : order.status === 'PLACED'
                                                 ? t('New incoming order. Accept to notify kitchen or reject if unavailable.')
                                                 : order.status === 'ACCEPTED'
@@ -3313,7 +3313,7 @@ export default function ManagerDashboard() {
                                                 ) : (
                                                   <i className="ph ph-shield-check text-base"></i>
                                                 )}
-                                                <span>{t('Verify with Bank (links.et)')}</span>
+                                                <span>{t('Verify with Bank')}</span>
                                               </button>
                                               <button
                                                 type="button"
@@ -5707,7 +5707,7 @@ export default function ManagerDashboard() {
                         ) : (
                           <i className="ph ph-shield-check text-base"></i>
                         )}
-                        <span>{t('Verify with Bank (links.et)')}</span>
+                        <span>{t('Verify with Bank')}</span>
                       </button>
                       <button
                         type="button"

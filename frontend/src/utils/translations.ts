@@ -1240,9 +1240,9 @@ export const itemDescriptionTranslations: Record<string, string> = {
   'Network error. Failed to update address.': 'የግንኙነት ስህተት። አድራሻውን ማዘመን አልተሳካም።',
   'Network error. Failed to delete address.': 'የግንኙነት ስህተት። አድራሻውን መሰረዝ አልተሳካም።',
 
-  // ── Ethiopian Bank Verification (links.et) ─────────────────────────────
-  'Verify with Bank (links.et)': 'በባንክ አረጋግጥ (links.et)',
+  // ── Ethiopian Bank Verification ───────────────────────────────────────
   'Verify with Bank': 'በባንክ አረጋግጥ',
+  'Check balance or verify with bank.': 'ቀሪ ሂሳብዎን ይፈትሹ ወይም በባንክ ያረጋግጡ።',
   'Verifying with Bank...': 'በባንክ በማረጋገጥ ላይ...',
   'Bank Verification': 'የባንክ ማረጋገጫ',
   'Verified by Bank at Source': 'በቀጥታ ከባንኩ የተረጋገጠ',
