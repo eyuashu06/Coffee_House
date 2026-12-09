@@ -545,7 +545,6 @@ def handle_reservation_status(text, state, user=None):
     from .retriever import extract_reservation_fields
 
     # Guard: If query contains booking/creation intent, redirect to handle_reservation_create!
-    import re
     low = (text or '').lower()
     booking_words = ('make', 'book', 'reserve', 'wanna', 'want', 'ያስይዙ', 'ማስያዝ', 'ቦታ', 'ጠረጴዛ')
     has_party_or_time = bool(re.search(r'\b(?:guests?|party|people|at\s+\d+|night|morning|lt|local\s+time)\b', low) or 'ሰው' in text or 'ሰዎች' in text)
@@ -815,7 +814,6 @@ def handle_order_intent(intent, text, staged, user=None):
         if 'RES-' in text.upper():
             return handle_reservation_status(text, {}, user=user)
 
-        import re
         from apps.orders.models import Order
         ord_match = re.search(r'(ORD-\d{8}-[A-Za-z0-9]{4}|BH-\d+)', text, re.I)
         if ord_match:
@@ -1100,8 +1098,6 @@ def _customer_confirmed(text):
 
 def _quantity_for(text, item, ordering_service):
     """Read a quantity that belongs to this specific item."""
-    import re
-
     from .retriever import normalize_amharic_digits
 
     low = normalize_amharic_digits((text or '').lower())
@@ -1120,8 +1116,6 @@ def _quantity_for(text, item, ordering_service):
 
 def _options_for(text, item):
     """Pick a variant or add-on out of free text, if the customer mentioned one."""
-    import re
-
     low = (text or '').lower()
     variant = ''
     for candidate in item.variants.all():

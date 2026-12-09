@@ -818,6 +818,7 @@ def run_agent(query, user=None, session=None, staged=None, language='en', reques
 
     response = None
     active_model = model
+    active_config = config
     for candidate_model in models_to_try:
         cand_config = dict(config)
         if not str(candidate_model).startswith('gemini-2.5'):
@@ -826,6 +827,7 @@ def run_agent(query, user=None, session=None, staged=None, language='en', reques
             response = client.models.generate_content(
                 model=candidate_model, contents=contents, config=cand_config)
             active_model = candidate_model
+            active_config = cand_config
             break
         except Exception as e:
             err_str = str(e).lower()
@@ -862,7 +864,7 @@ def run_agent(query, user=None, session=None, staged=None, language='en', reques
 
         try:
             response = client.models.generate_content(
-                model=active_model, contents=contents, config=config)
+                model=active_model, contents=contents, config=active_config)
         except Exception as e:
             logger.exception('Assistant agent tool round failed with %s: %s; falling back', active_model, e)
             return None

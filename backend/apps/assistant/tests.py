@@ -1468,3 +1468,23 @@ class EthiopianTimeAndReservationDialogueTests(AssistantTestBase):
                           'ነገ ከሰዓት 8 ሰዓት ለ2 ሰዎች ቦታ አለ።', ctx),
             [],
         )
+
+    @override_settings(ASSISTANT_USE_LLM=True)
+    def test_fast_deterministic_path_works_when_llm_enabled(self):
+        """
+        Regression: `import re` inside `answer_query` previously shadowed the
+        module-level `re` in `_can_answer_fast_deterministically`, raising
+        NameError whenever ASSISTANT_USE_LLM=True and returning the generic error
+        reply for every user query.
+        """
+        factory = RequestFactory()
+        for query in ('Show me the menu', 'What coffee do you have?', 'What is Buna Hub?'):
+            request = factory.post(
+                '/api/v1/assistant/message/',
+                {'query': query},
+                content_type='application/json',
+            )
+            response = AssistantMessageView.as_view()(request)
+            self.assertEqual(response.status_code, 200, query)
+            self.assertNotEqual(response.data['intent'], 'error', query)
+            self.assertNotIn("trouble retrieving that information", response.data['answer_en'], query)

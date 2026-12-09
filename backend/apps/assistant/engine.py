@@ -315,7 +315,6 @@ def answer_query(query, session_id=None, user=None, use_agent=None, ui_language=
 
     intent, tokens, category = detect_intent(query)
 
-    import re
     if re.search(r'RES-\d{8}-[A-Za-z0-9]{4}', query, re.I):
         intent = 'reservation_status'
     elif re.search(r'ORD-\d{8}-[A-Za-z0-9]{4}', query, re.I):
