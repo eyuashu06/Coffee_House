@@ -355,7 +355,7 @@ class InitializePaymentView(APIView):
                 from django.utils import timezone
                 payment.verified_at = timezone.now()
                 payment.gateway_status = 'verified'
-                payment.approval_notes = verification_result.get('message', 'Verified by links.et at bank source')
+                payment.approval_notes = verification_result.get('message', 'Verified at bank source')
                 ref = verification_result.get('reference') or transaction_reference or payment.tx_ref
                 payment.mark_as_success(
                     chapa_ref=f"LINKSET_{verification_result.get('provider_key', 'bank').upper()}_{ref}",
@@ -1082,9 +1082,9 @@ class VerifyBankPaymentView(APIView):
             return Response({
                 'ok': False,
                 'verified': False,
-                'error': 'LINKS_ET_API_KEY is not configured in .env',
-                'message': 'links.et verification service is not configured.',
-                'message_am': 'የ links.et ማረጋገጫ አገልግሎት አልተዋቀረም።',
+                'error': 'Bank verification service is not configured.',
+                'message': 'Bank verification service is not configured.',
+                'message_am': 'የባንክ ማረጋገጫ አገልግሎት አልተዋቀረም።',
             }, status=status.HTTP_400_BAD_REQUEST)
 
         # Lookup payment by pk, order_id, tx_ref, or order_number

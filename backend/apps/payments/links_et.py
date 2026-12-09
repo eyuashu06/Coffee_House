@@ -245,9 +245,9 @@ def verify_receipt(
         return {
             'ok': False,
             'verified': False,
-            'error': 'LINKS_ET_API_KEY is not configured in .env',
-            'message': 'links.et verification service is not configured.',
-            'message_am': 'የ links.et ማረጋገጫ አገልግሎት አልተዋቀረም።',
+            'error': 'Bank verification service is not configured.',
+            'message': 'Bank verification service is not configured.',
+            'message_am': 'የባንክ ማረጋገጫ አገልግሎት አልተዋቀረም።',
         }
 
     raw = str(url_or_ref or '').strip()
@@ -329,8 +329,8 @@ def verify_receipt(
             'ok': False,
             'verified': False,
             'error': str(e),
-            'message': 'Error communicating with links.et verification service.',
-            'message_am': 'ከ links.et አገልግሎት ጋር መገናኘት አልተቻለም።',
+            'message': 'Error communicating with bank verification service.',
+            'message_am': 'ከባንክ ማረጋገጫ አገልግሎት ጋር መገናኘት አልተቻለም።',
         }
 
     return _normalize_receipt_data(data, expected_amount=expected_amount, expected_receiver=expected_receiver)
@@ -357,9 +357,9 @@ def verify_receipt_image(
         return {
             'ok': False,
             'verified': False,
-            'error': 'LINKS_ET_API_KEY is not configured in .env',
-            'message': 'links.et verification service is not configured.',
-            'message_am': 'የ links.et ማረጋገጫ አገልግሎት አልተዋቀረም።',
+            'error': 'Bank verification service is not configured.',
+            'message': 'Bank verification service is not configured.',
+            'message_am': 'የባንክ ማረጋገጫ አገልግሎት አልተዋቀረም።',
         }
 
     # Strip data:image/...;base64, prefix if present
@@ -407,8 +407,8 @@ def verify_receipt_image(
             'ok': False,
             'verified': False,
             'error': str(e),
-            'message': 'Error processing receipt screenshot with links.et.',
-            'message_am': 'የደረሰኝ ምስሉን በ links.et ማረጋገጥ አልተቻለም።',
+            'message': 'Error processing receipt screenshot for bank verification.',
+            'message_am': 'የደረሰኝ ምስሉን በባንክ ማረጋገጥ አልተቻለም።',
         }
 
     # Inspect detected OCR info and upstream bank cross-check
