@@ -1468,7 +1468,7 @@ export default function AccountPage() {
                                 </span>
                               </p>
                             </div>
-                            <div className="flex items-center gap-2 w-full sm:w-auto">
+                            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                               {(() => {
                                 const orderPaid = isOrderPaid(order);
                                 if (orderPaid || order.status !== 'PENDING_PAYMENT') {
@@ -1496,10 +1496,10 @@ export default function AccountPage() {
                                 if (isCashPending) {
                                   return (
                                     <div
-                                      className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[12px] sm:text-[13px] font-semibold flex items-center justify-center gap-1.5 select-none shadow-sm"
+                                      className="flex-1 min-w-[140px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[11px] sm:text-[13px] leading-snug text-center font-semibold flex items-center justify-center gap-1.5 select-none shadow-sm"
                                       title={t('Staff will confirm cash payment upon delivery, pickup, or table service.')}
                                     >
-                                      <i className="ph ph-money text-[15px]"></i>
+                                      <i className="ph ph-money text-[14px] sm:text-[15px] shrink-0"></i>
                                       <span>{t('Cash Pending Confirmation')}</span>
                                     </div>
                                   );
@@ -1508,10 +1508,10 @@ export default function AccountPage() {
                                 if (isManualTransferPending) {
                                   return (
                                     <div
-                                      className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[12px] sm:text-[13px] font-semibold flex items-center justify-center gap-1.5 select-none shadow-sm"
+                                      className="flex-1 min-w-[140px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[11px] sm:text-[13px] leading-snug text-center font-semibold flex items-center justify-center gap-1.5 select-none shadow-sm"
                                       title={t('Your transfer receipt was submitted and is being verified.')}
                                     >
-                                      <i className="ph ph-spinner-gap animate-spin text-[15px]"></i>
+                                      <i className="ph ph-spinner-gap animate-spin text-[14px] sm:text-[15px] shrink-0"></i>
                                       <span>{t('Checking Payment Completeness…')}</span>
                                     </div>
                                   );
@@ -1520,9 +1520,9 @@ export default function AccountPage() {
                                 if (isConfirmingThisChapa) {
                                   return (
                                     <div
-                                      className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[12px] sm:text-[13px] font-semibold flex items-center justify-center gap-1.5 select-none shadow-sm"
+                                      className="flex-1 min-w-[140px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-[11px] sm:text-[13px] leading-snug text-center font-semibold flex items-center justify-center gap-1.5 select-none shadow-sm"
                                     >
-                                      <i className="ph ph-spinner-gap animate-spin text-[15px]"></i>
+                                      <i className="ph ph-spinner-gap animate-spin text-[14px] sm:text-[15px] shrink-0"></i>
                                       <span>{t('Checking Chapa status…')}</span>
                                     </div>
                                   );
@@ -1533,9 +1533,9 @@ export default function AccountPage() {
                                   <button
                                     type="button"
                                     onClick={() => setPayOrder(order)}
-                                    className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-[12px] sm:text-[13px] font-bold hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                                    className="flex-1 min-w-[120px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-[11px] sm:text-[13px] leading-snug text-center font-bold hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
                                   >
-                                    <i className={`ph ${orderFailed ? 'ph-arrows-counter-clockwise' : 'ph-credit-card'} text-[15px]`}></i>
+                                    <i className={`ph ${orderFailed ? 'ph-arrows-counter-clockwise' : 'ph-credit-card'} text-[14px] sm:text-[15px] shrink-0`}></i>
                                     <span>
                                       {orderFailed
                                         ? `${t('Retry Payment')} ${Number(order.total_amount_etb).toFixed(2)} ${birr}`
@@ -1548,17 +1548,17 @@ export default function AccountPage() {
                                 <button
                                   type="button"
                                   onClick={() => setSelectedReceiptOrder(order)}
-                                  className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3 rounded-lg sm:rounded-xl border border-[var(--border)] bg-surface text-[var(--text)] text-[12px] sm:text-[13px] font-semibold hover:border-[var(--accent)] hover:text-[var(--accent)] active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                                  className="flex-1 min-w-[115px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 sm:px-3 rounded-lg sm:rounded-xl border border-[var(--border)] bg-surface text-[var(--text)] text-[11px] sm:text-[13px] leading-snug text-center font-semibold hover:border-[var(--accent)] hover:text-[var(--accent)] active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                                 >
-                                  <i className="ph ph-receipt text-[15px]"></i>
+                                  <i className="ph ph-receipt text-[14px] sm:text-[15px] shrink-0"></i>
                                   <span>{t('View Receipt')}</span>
                                 </button>
                               ) : (
                                 <span
-                                  className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-2.5 rounded-lg sm:rounded-xl border border-[var(--border)]/60 bg-surface/40 text-[var(--muted)] text-[11px] sm:text-[12px] flex items-center justify-center gap-1 cursor-not-allowed select-none"
+                                  className="flex-1 min-w-[130px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 rounded-lg sm:rounded-xl border border-[var(--border)]/60 bg-surface/40 text-[var(--muted)] text-[10.5px] sm:text-[12px] leading-snug text-center flex items-center justify-center gap-1 cursor-not-allowed select-none"
                                   title={t('Receipts are issued after payment')}
                                 >
-                                  <i className="ph ph-receipt text-[14px] opacity-60"></i>
+                                  <i className="ph ph-receipt text-[13px] sm:text-[14px] opacity-60 shrink-0"></i>
                                   <span>{t('Receipt after payment')}</span>
                                 </span>
                               )}
@@ -1570,13 +1570,13 @@ export default function AccountPage() {
                                     disabled={!canCancel || cancellingOrderId === order.id}
                                     onClick={() => canCancel && handleCancelOrder(order.id)}
                                     title={canCancel ? t('Cancel Order') : t('Once preparing, contact support to cancel')}
-                                    className={`flex-1 sm:flex-initial h-9 sm:h-9.5 px-3 rounded-lg sm:rounded-xl border text-[12px] sm:text-[13px] font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                                    className={`flex-1 min-w-[96px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 sm:px-3 rounded-lg sm:rounded-xl border text-[11px] sm:text-[13px] leading-snug text-center font-semibold flex items-center justify-center gap-1.5 transition-all ${
                                       canCancel
                                         ? 'border-red-500/40 text-red-500 hover:bg-red-500/10 cursor-pointer active:scale-[0.98]'
                                         : 'border-[var(--border)]/60 bg-surface/40 text-[var(--muted)] opacity-60 cursor-not-allowed'
                                     }`}
                                   >
-                                    <i className={`ph ${cancellingOrderId === order.id ? 'ph-spinner-gap animate-spin' : 'ph-x-circle'} text-[15px]`}></i>
+                                    <i className={`ph ${cancellingOrderId === order.id ? 'ph-spinner-gap animate-spin' : 'ph-x-circle'} text-[14px] sm:text-[15px] shrink-0`}></i>
                                     <span>
                                       {cancellingOrderId === order.id
                                         ? t('Cancelling...')
@@ -1648,21 +1648,21 @@ export default function AccountPage() {
                             <p className="text-[13.5px] sm:text-[15px] font-bold text-[var(--text)] pt-0.5">{Number(order.total_amount_etb).toFixed(2)} {birr}</p>
                           </div>
 
-                          <div className="flex items-center gap-2 pt-2.5 border-t border-[var(--border)]/40 w-full sm:w-auto sm:self-end">
+                          <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[var(--border)]/40 w-full sm:w-auto sm:self-end">
                             <button
                               type="button"
                               onClick={() => handleReorder(order.id)}
                               disabled={reorderingId === order.id}
-                              className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3.5 rounded-lg sm:rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-[12px] sm:text-[13px] font-bold hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-sm cursor-pointer"
+                              className="flex-1 min-w-[115px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl bg-[var(--accent)] text-[var(--accent-contrast)] text-[11px] sm:text-[13px] leading-snug text-center font-bold hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-sm cursor-pointer"
                             >
                               {reorderingId === order.id ? (
                                 <>
-                                  <i className="ph ph-spinner-gap animate-spin text-[14px]"></i>
+                                  <i className="ph ph-spinner-gap animate-spin text-[13px] sm:text-[14px] shrink-0"></i>
                                   <span>{t('Reordering…')}</span>
                                 </>
                               ) : (
                                 <>
-                                  <i className="ph ph-arrows-counter-clockwise text-[14px]"></i>
+                                  <i className="ph ph-arrows-counter-clockwise text-[13px] sm:text-[14px] shrink-0"></i>
                                   <span>{t('Reorder')}</span>
                                 </>
                               )}
@@ -1671,17 +1671,17 @@ export default function AccountPage() {
                               <button
                                 type="button"
                                 onClick={() => setSelectedReceiptOrder(order)}
-                                className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-3 rounded-lg sm:rounded-xl border border-[var(--border)] bg-surface text-[var(--text)] text-[12px] sm:text-[13px] font-semibold hover:border-[var(--accent)] hover:text-[var(--accent)] active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                                className="flex-1 min-w-[115px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 sm:px-3 rounded-lg sm:rounded-xl border border-[var(--border)] bg-surface text-[var(--text)] text-[11px] sm:text-[13px] leading-snug text-center font-semibold hover:border-[var(--accent)] hover:text-[var(--accent)] active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                               >
-                                <i className="ph ph-receipt text-[14px]"></i>
+                                <i className="ph ph-receipt text-[13px] sm:text-[14px] shrink-0"></i>
                                 <span>{t('View Receipt')}</span>
                               </button>
                             ) : (
                               <span
-                                className="flex-1 sm:flex-initial h-9 sm:h-9.5 px-2.5 rounded-lg sm:rounded-xl border border-[var(--border)]/60 bg-surface/40 text-[var(--muted)] text-[11px] sm:text-[12px] flex items-center justify-center gap-1 cursor-not-allowed select-none"
+                                className="flex-1 min-w-[130px] sm:flex-initial sm:min-w-0 min-h-9 h-auto sm:h-9.5 py-1.5 sm:py-0 px-2.5 rounded-lg sm:rounded-xl border border-[var(--border)]/60 bg-surface/40 text-[var(--muted)] text-[10.5px] sm:text-[12px] leading-snug text-center flex items-center justify-center gap-1 cursor-not-allowed select-none"
                                 title={t('Receipts are issued after payment')}
                               >
-                                <i className="ph ph-receipt text-[14px] opacity-60"></i>
+                                <i className="ph ph-receipt text-[13px] sm:text-[14px] opacity-60 shrink-0"></i>
                                 <span>{t('Receipt after payment')}</span>
                               </span>
                             )}
