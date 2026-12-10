@@ -195,18 +195,64 @@ TEMPLATES = [
 WSGI_APPLICATION = 'coffee_project.wsgi.application'
 
 # ----------------------------------------------------
-# Database Configuration (DATABASE_URL / MySQL / SQLite)
+# Database Configuration (DATABASE_URL / MySQL / SQLite + Read Replicas)
 # ----------------------------------------------------
 # Supports:
 # 1. USE_SQLITE=true to force SQLite for lightweight local dev/testing.
-# 2. DATABASE_URL with postgres/postgresql scheme (e.g., Render deployment).
-# 3. MySQL via DATABASE_URL or individual MYSQL_* environment variables.
+# 2. DATABASE_URL with postgres/postgresql scheme (e.g., Neon / Render deployment).
+# 3. Optional DATABASE_REPLICA_URL or comma-separated DATABASE_REPLICA_URLS for
+#    read/write database load balancing via ReadReplicaRouter.
+# 4. MySQL via DATABASE_URL or individual MYSQL_* environment variables.
 #    In local environments, if MySQL is unreachable or credentials fail (e.g.
 #    Access Denied 1045), it gracefully falls back to SQLite (`db.sqlite3`).
 DEFAULT_NEON_DATABASE_URL = (
     "postgresql://neondb_owner:npg_CIOW2eZXB8Fr@"
     "ep-broad-river-b9juu2bu-pooler.c-7.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
 )
+
+
+def _build_postgres_db_config(db_url, is_migration_cmd=False):
+    """Build a Django PostgreSQL DATABASES entry from a postgres:// URL."""
+    from urllib.parse import urlparse, unquote
+
+    parsed = urlparse(db_url)
+    if parsed.scheme not in ('postgres', 'postgresql'):
+        return None
+
+    db_name = parsed.path.lstrip('/')
+    if '?' in db_name:
+        db_name = db_name.split('?')[0]
+
+    pg_host = parsed.hostname or ''
+    # Neon's PgBouncer (-pooler) drops DDL / advisory-lock sessions during
+    # migrations with "SSL SYSCALL error: EOF detected". Use Neon's direct
+    # endpoint for schema migrations when targeting a neon.tech pooler.
+    if is_migration_cmd and pg_host.endswith('.neon.tech') and '-pooler.' in pg_host:
+        pg_host = pg_host.replace('-pooler.', '.', 1)
+
+    is_remote_pg = bool(pg_host and pg_host not in ('localhost', '127.0.0.1'))
+    options = {
+        'connect_timeout': 15,
+        'keepalives': 1,
+        'keepalives_idle': 30,
+        'keepalives_interval': 10,
+        'keepalives_count': 5,
+    }
+    if is_remote_pg:
+        options['sslmode'] = 'require'
+
+    return {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': db_name,
+        'USER': unquote(parsed.username or ''),
+        'PASSWORD': unquote(parsed.password or ''),
+        'HOST': pg_host,
+        'PORT': str(parsed.port or 5432),
+        'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', '0')),
+        'DISABLE_SERVER_SIDE_CURSORS': '-pooler' in pg_host,
+        'OPTIONS': options,
+    }
+
 
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 
@@ -238,50 +284,18 @@ if use_sqlite_forced:
         }
     }
 else:
+    import sys as _sys
+    from urllib.parse import urlparse, unquote
+
+    _is_migration_cmd = len(_sys.argv) > 1 and _sys.argv[1] in ('migrate', 'makemigrations', 'showmigrations')
     _is_postgres = False
     if DATABASE_URL:
-        from urllib.parse import urlparse, unquote
-        _parsed = urlparse(DATABASE_URL)
-        _is_postgres = _parsed.scheme in ('postgres', 'postgresql')
-        if _is_postgres:
-            import sys as _sys
-            _db_name = _parsed.path.lstrip('/')
-            if '?' in _db_name:
-                _db_name = _db_name.split('?')[0]
-            _pg_host = _parsed.hostname or ''
-            # Neon's PgBouncer (-pooler) drops DDL / advisory-lock sessions during
-            # migrations with "SSL SYSCALL error: EOF detected". Use Neon's direct
-            # endpoint for schema migrations when targeting a neon.tech pooler.
-            _is_migration_cmd = len(_sys.argv) > 1 and _sys.argv[1] in ('migrate', 'makemigrations', 'showmigrations')
-            if _is_migration_cmd and _pg_host.endswith('.neon.tech') and '-pooler.' in _pg_host:
-                _pg_host = _pg_host.replace('-pooler.', '.', 1)
-
-            _is_remote_pg = bool(_pg_host and _pg_host not in ('localhost', '127.0.0.1'))
-            _ssl_mode = 'require' if _is_remote_pg else None
-            _options = {
-                'connect_timeout': 15,
-                'keepalives': 1,
-                'keepalives_idle': 30,
-                'keepalives_interval': 10,
-                'keepalives_count': 5,
-            }
-            if _ssl_mode:
-                _options['sslmode'] = _ssl_mode
-
-            DATABASES = {
-                'default': {
-                    'ENGINE': 'django.db.backends.postgresql',
-                    'NAME': _db_name,
-                    'USER': unquote(_parsed.username or ''),
-                    'PASSWORD': unquote(_parsed.password or ''),
-                    'HOST': _pg_host,
-                    'PORT': str(_parsed.port or 5432),
-                    'CONN_MAX_AGE': 0,
-                    'DISABLE_SERVER_SIDE_CURSORS': '-pooler' in _pg_host,
-                    'OPTIONS': _options,
-                }
-            }
+        _pg_cfg = _build_postgres_db_config(DATABASE_URL, is_migration_cmd=_is_migration_cmd)
+        if _pg_cfg:
+            _is_postgres = True
+            DATABASES = {'default': _pg_cfg}
         else:
+            _parsed = urlparse(DATABASE_URL)
             _db_name = _parsed.path.lstrip('/')
             _db_user = unquote(_parsed.username or '')
             _db_password = unquote(_parsed.password or '')
@@ -307,30 +321,17 @@ else:
             )
             conn.close()
         except Exception as _e:
-            import sys
             if IS_PRODUCTION_RENDER or DEFAULT_NEON_DATABASE_URL:
-                print(f"[settings.py] Notice: MySQL not reachable at {_db_host}:{_db_port}. Switching to Neon PostgreSQL.", file=sys.stderr)
-                _parsed = urlparse(DEFAULT_NEON_DATABASE_URL)
-                _db_name = _parsed.path.lstrip('/')
-                if '?' in _db_name:
-                    _db_name = _db_name.split('?')[0]
+                print(f"[settings.py] Notice: MySQL not reachable at {_db_host}:{_db_port}. Switching to Neon PostgreSQL.", file=_sys.stderr)
                 DATABASES = {
-                    'default': {
-                        'ENGINE': 'django.db.backends.postgresql',
-                        'NAME': _db_name,
-                        'USER': unquote(_parsed.username or ''),
-                        'PASSWORD': unquote(_parsed.password or ''),
-                        'HOST': _parsed.hostname or '',
-                        'PORT': str(_parsed.port or 5432),
-                        'CONN_MAX_AGE': 0,
-                        'DISABLE_SERVER_SIDE_CURSORS': '-pooler' in (_parsed.hostname or ''),
-                        'OPTIONS': {'sslmode': 'require'},
-                    }
+                    'default': _build_postgres_db_config(
+                        DEFAULT_NEON_DATABASE_URL, is_migration_cmd=_is_migration_cmd
+                    )
                 }
                 _is_postgres = True
                 use_sqlite = False
             else:
-                print(f"[settings.py] Warning: Could not connect to MySQL at {_db_host}:{_db_port} ({_e}). Falling back to SQLite.", file=sys.stderr)
+                print(f"[settings.py] Warning: Could not connect to MySQL at {_db_host}:{_db_port} ({_e}). Falling back to SQLite.", file=_sys.stderr)
                 use_sqlite = True
 
         if use_sqlite:
@@ -349,7 +350,7 @@ else:
                     },
                 }
             }
-        else:
+        elif not _is_postgres:
             DATABASES = {
                 'default': {
                     'ENGINE': 'django.db.backends.mysql',
@@ -358,12 +359,26 @@ else:
                     'PASSWORD': _db_password,
                     'HOST': _db_host,
                     'PORT': _db_port,
+                    'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', '60')),
                     'OPTIONS': {
                         'charset': 'utf8mb4',
                         'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
                     }
                 }
             }
+
+# Optional Read Replicas for DB Load Balancing (Neon Read Replicas or ProxySQL).
+# Accepts DATABASE_REPLICA_URL (single) or DATABASE_REPLICA_URLS (comma-separated).
+if not use_sqlite_forced and DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql':
+    _replica_raw = os.environ.get('DATABASE_REPLICA_URLS') or os.environ.get('DATABASE_REPLICA_URL', '')
+    _replica_urls = [u.strip() for u in _replica_raw.split(',') if u.strip()]
+    for _idx, _rep_url in enumerate(_replica_urls, start=1):
+        _alias = 'replica' if len(_replica_urls) == 1 else f'replica_{_idx}'
+        _rep_cfg = _build_postgres_db_config(_rep_url, is_migration_cmd=False)
+        if _rep_cfg:
+            DATABASES[_alias] = _rep_cfg
+
+DATABASE_ROUTERS = ['coffee_project.db_router.ReadReplicaRouter']
 
 # Optimize SQLite concurrency with WAL mode and busy timeout when SQLite is used
 from django.db.backends.signals import connection_created
@@ -373,24 +388,45 @@ from django.dispatch import receiver
 def _configure_sqlite_wal(sender, connection, **kwargs):
     if connection.vendor == 'sqlite':
         try:
-            cursor = connection.cursor()
-            cursor.execute('PRAGMA journal_mode = WAL;')
-            cursor.execute('PRAGMA synchronous = NORMAL;')
-            cursor.execute('PRAGMA busy_timeout = 30000;')
+            with connection.cursor() as cursor:
+                cursor.execute('PRAGMA journal_mode = WAL;')
+                cursor.execute('PRAGMA synchronous = NORMAL;')
+                cursor.execute('PRAGMA busy_timeout = 30000;')
         except Exception:
             pass
 
-# In-memory cache for high-frequency catalog and public reads
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'buna-hub-cache',
-        'TIMEOUT': 300,
-        'OPTIONS': {
-            'MAX_ENTRIES': 2000,
+# Distributed Redis cache when REDIS_URL is configured (required for horizontal
+# scaling across multiple backend nodes so catalog cache and ScopedThrottle state
+# are shared). Falls back to LocMemCache in single-node dev and test runs.
+import sys as _sys_cache
+_TESTING_EARLY = 'test' in _sys_cache.argv or any('test' in arg for arg in _sys_cache.argv)
+REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+
+if REDIS_URL and not _TESTING_EARLY:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+            'TIMEOUT': 300,
+            'KEY_PREFIX': os.environ.get('CACHE_KEY_PREFIX', 'buna_hub'),
+            'OPTIONS': {
+                'socket_connect_timeout': 5,
+                'socket_timeout': 5,
+                'retry_on_timeout': True,
+            },
         }
     }
-}
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'buna-hub-cache',
+            'TIMEOUT': 300,
+            'OPTIONS': {
+                'MAX_ENTRIES': 2000,
+            }
+        }
+    }
 
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
@@ -406,6 +442,19 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+if not _TESTING_EARLY:
+    try:
+        import whitenoise  # noqa: F401
+        STORAGES = {
+            'default': {
+                'BACKEND': 'django.core.files.storage.FileSystemStorage',
+            },
+            'staticfiles': {
+                'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+            },
+        }
+    except ImportError:
+        pass
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 

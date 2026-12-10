@@ -1,3 +1,6 @@
+import hashlib
+import time
+from urllib.parse import urlencode
 from rest_framework import permissions, status, viewsets
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.response import Response
@@ -14,10 +17,46 @@ from .serializers import (
 )
 from apps.accounts.permissions import IsManager
 
+CATALOG_CACHE_VERSION_KEY = 'catalog_cache_version'
+CATALOG_PRIMARY_PIN_KEY = 'catalog_primary_pin'
+
+
+def _get_catalog_cache_version():
+    """Return the active catalog cache generation without colliding after cache restarts."""
+    return cache.get_or_set(CATALOG_CACHE_VERSION_KEY, lambda: int(time.time() * 1000), timeout=None)
+
+
+def _bump_catalog_cache_version():
+    """Invalidate catalog caches across all backend instances and pin reads briefly to Primary."""
+    # Briefly pin catalog cache-miss rebuilds to Primary so replication lag never
+    # writes pre-update rows into Redis under the new cache version.
+    cache.set(CATALOG_PRIMARY_PIN_KEY, '1', timeout=5)
+    try:
+        cache.incr(CATALOG_CACHE_VERSION_KEY)
+    except ValueError:
+        cache.set(CATALOG_CACHE_VERSION_KEY, int(time.time() * 1000) + 1, timeout=None)
+
+
+def _canonical_query_digest(request, allowed_params):
+    """Hash only whitelisted query params to prevent cache-busting Redis floods."""
+    pairs = []
+    for key in sorted(allowed_params):
+        val = request.query_params.get(key)
+        if val is not None and val != '':
+            pairs.append((key, str(val).strip()[:100]))
+    canonical = urlencode(pairs)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()[:16]
+
 
 class CategoryViewSet(viewsets.ModelViewSet):
     queryset = Category.objects.filter(is_active=True).order_by('display_order', 'name')
     serializer_class = CategorySerializer
+
+    def get_queryset(self):
+        qs = Category.objects.filter(is_active=True).order_by('display_order', 'name')
+        if cache.get(CATALOG_PRIMARY_PIN_KEY):
+            qs = qs.using('default')
+        return qs
 
     def get_permissions(self):
         if self.action in ['create', 'update', 'partial_update', 'destroy']:
@@ -25,29 +64,33 @@ class CategoryViewSet(viewsets.ModelViewSet):
         return [permissions.AllowAny()]
 
     def list(self, request, *args, **kwargs):
-        cache_key = "categories_list"
+        version = _get_catalog_cache_version()
+        qs_digest = _canonical_query_digest(request, ('page', 'page_size'))
+        cache_key = f"categories_list_v{version}_{qs_digest}"
         cached_data = cache.get(cache_key)
         if cached_data is not None:
             resp = Response(cached_data)
-            resp['Cache-Control'] = 'public, max-age=120'
+            resp['Cache-Control'] = 'public, max-age=120, stale-while-revalidate=300'
+            resp['X-Cache'] = 'HIT'
             return resp
         response = super().list(request, *args, **kwargs)
         if response.status_code == 200:
             cache.set(cache_key, response.data, timeout=120)
-            response['Cache-Control'] = 'public, max-age=120'
+            response['Cache-Control'] = 'public, max-age=120, stale-while-revalidate=300'
+            response['X-Cache'] = 'MISS'
         return response
 
     def perform_create(self, serializer):
         super().perform_create(serializer)
-        cache.clear()
+        _bump_catalog_cache_version()
 
     def perform_update(self, serializer):
         super().perform_update(serializer)
-        cache.clear()
+        _bump_catalog_cache_version()
 
     def perform_destroy(self, instance):
         super().perform_destroy(instance)
-        cache.clear()
+        _bump_catalog_cache_version()
 
 
 class MenuItemViewSet(viewsets.ModelViewSet):
@@ -69,6 +112,8 @@ class MenuItemViewSet(viewsets.ModelViewSet):
             MenuItem.objects.select_related('category')
             .prefetch_related('variants', 'add_ons')
         )
+        if cache.get(CATALOG_PRIMARY_PIN_KEY):
+            qs = qs.using('default')
         category = self.request.query_params.get('category')
         search = (self.request.query_params.get('search') or '').strip()[:100]
         available = self.request.query_params.get('available')
@@ -86,33 +131,36 @@ class MenuItemViewSet(viewsets.ModelViewSet):
         return [permissions.AllowAny()]
 
     def list(self, request, *args, **kwargs):
-        query_string = request.META.get('QUERY_STRING', '')
-        cache_key = f"menu_items_list_{query_string}"
+        version = _get_catalog_cache_version()
+        qs_digest = _canonical_query_digest(
+            request, ('category', 'search', 'available', 'page', 'page_size')
+        )
+        cache_key = f"menu_items_list_v{version}_{qs_digest}"
         cached_data = cache.get(cache_key)
         if cached_data is not None:
             resp = Response(cached_data)
-            resp['Cache-Control'] = 'public, max-age=60'
+            resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=180'
             resp['X-Cache'] = 'HIT'
             return resp
 
         response = super().list(request, *args, **kwargs)
         if response.status_code == 200:
             cache.set(cache_key, response.data, timeout=60)
-            response['Cache-Control'] = 'public, max-age=60'
+            response['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=180'
             response['X-Cache'] = 'MISS'
         return response
 
     def perform_create(self, serializer):
         super().perform_create(serializer)
-        cache.clear()
+        _bump_catalog_cache_version()
 
     def perform_update(self, serializer):
         super().perform_update(serializer)
-        cache.clear()
+        _bump_catalog_cache_version()
 
     def perform_destroy(self, instance):
         super().perform_destroy(instance)
-        cache.clear()
+        _bump_catalog_cache_version()
 
 
 class CafeSettingsView(APIView):

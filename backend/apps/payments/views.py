@@ -820,40 +820,42 @@ class ChapaWebhookView(APIView):
             return Response({'status': 'ignored', 'reason': 'Missing tx_ref'},
                             status=status.HTTP_400_BAD_REQUEST)
 
-        try:
-            payment = Payment.objects.select_related('order').get(tx_ref=tx_ref)
-        except Payment.DoesNotExist:
-            return Response({'status': 'ignored', 'reason': 'Transaction reference not found'},
-                            status=status.HTTP_404_NOT_FOUND)
+        from django.db import transaction
 
-        # Idempotency check: only ignore duplicate success callbacks once paid, so a
-        # genuine delayed webhook still settles an attempt earlier marked incomplete.
-        if payment.status == 'SUCCESS' and event.lower() in (
-                'payment.success', 'success'):
-            return Response({'status': 'already_processed', 'payment_status': payment.status},
+        with transaction.atomic():
+            try:
+                payment = Payment.objects.select_for_update().select_related('order').get(tx_ref=tx_ref)
+            except Payment.DoesNotExist:
+                return Response({'status': 'ignored', 'reason': 'Transaction reference not found'},
+                                status=status.HTTP_404_NOT_FOUND)
+
+            # Idempotency & terminal-state guard: never let a late failed/cancelled/incomplete
+            # webhook downgrade an already-settled SUCCESS payment.
+            if payment.status == 'SUCCESS':
+                return Response({'status': 'already_processed', 'payment_status': payment.status},
+                                status=status.HTTP_200_OK)
+
+            lowered = event.lower()
+            if lowered in ('payment.success', 'success'):
+                payment.mark_as_success(chapa_ref=data.get('chapa_reference', ''),
+                                        raw_data=data, gateway_status='success')
+            elif lowered in ('payment.failed', 'failed', 'insufficient_funds'):
+                payment.mark_as_failed(reason=str(data.get('message') or 'Payment failed')[:255],
+                                       raw_data=data, gateway_status='failed')
+            elif lowered in ('payment.cancelled', 'cancelled', 'user_cancelled'):
+                payment.mark_as_cancelled(reason=str(data.get('message') or 'User cancelled')[:255],
+                                          raw_data=data, gateway_status='cancelled')
+            elif lowered in ('payment.incomplete', 'incomplete'):
+                payment.status = 'PENDING'
+                payment.failure_reason = 'Payment incomplete'
+                payment.gateway_status = 'incomplete'
+                payment.save()
+            else:
+                return Response({'status': 'ignored', 'reason': f'Unknown event {event!r}'},
+                                status=status.HTTP_200_OK)
+
+            return Response({'status': 'processed', 'payment_status': payment.status},
                             status=status.HTTP_200_OK)
-
-        lowered = event.lower()
-        if lowered in ('payment.success', 'success'):
-            payment.mark_as_success(chapa_ref=data.get('chapa_reference', ''),
-                                    raw_data=data, gateway_status='success')
-        elif lowered in ('payment.failed', 'failed', 'insufficient_funds'):
-            payment.mark_as_failed(reason=str(data.get('message') or 'Payment failed')[:255],
-                                   raw_data=data, gateway_status='failed')
-        elif lowered in ('payment.cancelled', 'cancelled', 'user_cancelled'):
-            payment.mark_as_cancelled(reason=str(data.get('message') or 'User cancelled')[:255],
-                                      raw_data=data, gateway_status='cancelled')
-        elif lowered in ('payment.incomplete', 'incomplete'):
-            payment.status = 'PENDING'
-            payment.failure_reason = 'Payment incomplete'
-            payment.gateway_status = 'incomplete'
-            payment.save()
-        else:
-            return Response({'status': 'ignored', 'reason': f'Unknown event {event!r}'},
-                            status=status.HTTP_200_OK)
-
-        return Response({'status': 'processed', 'payment_status': payment.status},
-                        status=status.HTTP_200_OK)
 
 
 class PaymentHistoryView(viewsets.ReadOnlyModelViewSet):
@@ -895,71 +897,105 @@ class ApprovePaymentView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsManager]
 
     def post(self, request, pk):
+        from django.db import transaction
         from django.utils import timezone
         import uuid
 
         order_id = request.data.get('order_id')
         payment_method = request.data.get('payment_method')
-        notes = request.data.get('notes', '').strip()
-
-        order = None
-        payment = None
-
-        # 1. If explicit order_id was provided, resolve the order directly
-        if order_id and str(order_id).isdigit():
-            order = Order.objects.filter(pk=int(order_id)).first()
-
-        # 2. If pk was provided in URL
-        if str(pk).isdigit():
-            pk_int = int(pk)
-            # Check if pk is a Payment pk
-            payment_candidate = Payment.objects.select_related('order').filter(pk=pk_int).first()
-            if payment_candidate:
-                if not order or payment_candidate.order_id == order.id:
-                    payment = payment_candidate
-                    order = payment.order
-
-            # If still no order, check if pk_int was an Order ID
-            if not order:
-                order = Order.objects.filter(pk=pk_int).first()
-        else:
-            # pk is string (tx_ref or order_number)
-            payment_candidate = Payment.objects.select_related('order').filter(tx_ref=str(pk)).first()
-            if payment_candidate:
-                payment = payment_candidate
-                order = payment.order
-            if not order:
-                order = Order.objects.filter(order_number=str(pk)).first()
-
-        if not order and not payment:
-            return Response({'error': 'Payment transaction or order not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-        if not order and payment:
-            order = payment.order
-
-        # 3. Ensure order has an associated payment record
-        if not payment and order:
-            payment = Payment.objects.select_related('order').filter(order=order).order_by('-created_at').first()
-            if not payment:
-                payment = Payment.objects.create(
-                    order=order,
-                    tx_ref=f"TX-ORD-{order.id}-{uuid.uuid4().hex[:8]}",
-                    payment_method=payment_method or 'cash',
-                    amount_etb=order.total_amount_etb,
-                    currency='ETB',
-                    status='PENDING',
-                )
+        notes = str(request.data.get('notes') or '').strip()
 
         if payment_method:
-            payment.payment_method = payment_method
+            valid_methods = {choice[0] for choice in Payment.METHOD_CHOICES}
+            if payment_method not in valid_methods:
+                return Response({'error': 'Invalid payment method.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        payment.approved_by = request.user
-        payment.approved_at = timezone.now()
-        if notes:
-            payment.approval_notes = notes
+        with transaction.atomic():
+            order = None
+            payment = None
 
-        if payment.status == 'SUCCESS':
-            # Check if order is stuck in PENDING_PAYMENT or EXPIRED and needs advancement
+            # Lock Order first when order_id is provided, otherwise lock Payment -> Order
+            # only after validating the match so locks are never held on unrelated rows.
+            if order_id and str(order_id).isdigit():
+                order = Order.objects.select_for_update().filter(pk=int(order_id)).first()
+
+            if str(pk).isdigit():
+                pk_int = int(pk)
+                payment_candidate = Payment.objects.select_for_update().select_related('order').filter(pk=pk_int).first()
+                if payment_candidate and (not order or payment_candidate.order_id == order.id):
+                    payment = payment_candidate
+                    if not order:
+                        order = Order.objects.select_for_update().filter(pk=payment.order_id).first()
+                if not order:
+                    order = Order.objects.select_for_update().filter(pk=pk_int).first()
+            else:
+                payment_candidate = Payment.objects.select_for_update().select_related('order').filter(tx_ref=str(pk)).first()
+                if payment_candidate and (not order or payment_candidate.order_id == order.id):
+                    payment = payment_candidate
+                    if not order:
+                        order = Order.objects.select_for_update().filter(pk=payment.order_id).first()
+                if not order:
+                    order = Order.objects.select_for_update().filter(order_number=str(pk)).first()
+
+            if not order and not payment:
+                return Response({'error': 'Payment transaction or order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            if not order and payment:
+                order = payment.order
+
+            # 3. Ensure order has an associated payment record
+            if not payment and order:
+                payment = Payment.objects.select_for_update().select_related('order').filter(order=order).order_by('-created_at').first()
+                if not payment:
+                    payment = Payment.objects.create(
+                        order=order,
+                        tx_ref=f"TX-ORD-{order.id}-{uuid.uuid4().hex[:8]}",
+                        payment_method=payment_method or 'cash',
+                        amount_etb=order.total_amount_etb,
+                        currency='ETB',
+                        status='PENDING',
+                    )
+
+            if payment_method:
+                payment.payment_method = payment_method
+
+            payment.approved_by = request.user
+            payment.approved_at = timezone.now()
+            if notes:
+                payment.approval_notes = notes
+
+            if payment.status == 'SUCCESS':
+                payment.save(update_fields=['payment_method', 'approved_by', 'approved_at', 'approval_notes', 'updated_at'])
+                # Check if order is stuck in PENDING_PAYMENT or EXPIRED and needs advancement
+                if order.status in ('PENDING_PAYMENT', 'EXPIRED'):
+                    order.status = 'PLACED'
+                    now = timezone.now()
+                    if not order.placed_at:
+                        order.placed_at = now
+                    order.step_started_at = now
+                    order.rejection_reason = ''
+                    order.save()
+                    OrderStatusHistory.objects.create(
+                        order=order,
+                        status='PLACED',
+                        changed_by=request.user,
+                        notes=f'Payment confirmed ({payment.payment_method})',
+                    )
+                return Response({
+                    'message': f"Payment for Order #{order.order_number} confirmed and approved. Sent to kitchen.",
+                    'payment': PaymentSerializer(payment).data,
+                    'order_status': order.status,
+                }, status=status.HTTP_200_OK)
+
+            ref = payment.transaction_reference or f"APPROVED_{request.user.username}_{int(time.time())}"
+            payment.mark_as_success(
+                chapa_ref=ref,
+                raw_data=f"Approved by staff {request.user.username}. Notes: {notes or 'Verified'}",
+                gateway_status='approved'
+            )
+
+            # Guarantee that order status is PLACED if it was in PENDING_PAYMENT or EXPIRED
+            order.refresh_from_db()
             if order.status in ('PENDING_PAYMENT', 'EXPIRED'):
                 order.status = 'PLACED'
                 now = timezone.now()
@@ -974,41 +1010,12 @@ class ApprovePaymentView(APIView):
                     changed_by=request.user,
                     notes=f'Payment confirmed ({payment.payment_method})',
                 )
+
             return Response({
                 'message': f"Payment for Order #{order.order_number} confirmed and approved. Sent to kitchen.",
                 'payment': PaymentSerializer(payment).data,
                 'order_status': order.status,
             }, status=status.HTTP_200_OK)
-
-        ref = payment.transaction_reference or f"APPROVED_{request.user.username}_{int(time.time())}"
-        payment.mark_as_success(
-            chapa_ref=ref,
-            raw_data=f"Approved by staff {request.user.username}. Notes: {notes or 'Verified'}",
-            gateway_status='approved'
-        )
-
-        # Guarantee that order status is PLACED if it was in PENDING_PAYMENT or EXPIRED
-        order.refresh_from_db()
-        if order.status in ('PENDING_PAYMENT', 'EXPIRED'):
-            order.status = 'PLACED'
-            now = timezone.now()
-            if not order.placed_at:
-                order.placed_at = now
-            order.step_started_at = now
-            order.rejection_reason = ''
-            order.save()
-            OrderStatusHistory.objects.create(
-                order=order,
-                status='PLACED',
-                changed_by=request.user,
-                notes=f'Payment confirmed ({payment.payment_method})',
-            )
-
-        return Response({
-            'message': f"Payment for Order #{order.order_number} confirmed and approved. Sent to kitchen.",
-            'payment': PaymentSerializer(payment).data,
-            'order_status': order.status,
-        }, status=status.HTTP_200_OK)
 
 
 class RejectPaymentView(APIView):

@@ -1,0 +1,80 @@
+"""
+Infrastructure health-check endpoint for L7 load balancers and orchestrators.
+"""
+
+import logging
+
+from django.core.cache import cache
+from django.db import connections
+from rest_framework import permissions, status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from coffee_project.db_router import ReadReplicaRouter
+
+logger = logging.getLogger(__name__)
+
+
+def _ping_db(alias):
+    """Run a minimal SELECT 1 check on the given database alias."""
+    try:
+        with connections[alias].cursor() as cursor:
+            cursor.execute('SELECT 1')
+            cursor.fetchone()
+        return {'status': 'ok'}
+    except Exception:
+        logger.warning('Health check ping failed for database alias %s', alias, exc_info=True)
+        return {'status': 'error'}
+
+
+class HealthCheckView(APIView):
+    """
+    Lightweight readiness/liveness endpoint.
+
+    Returns HTTP 200 when the Primary DB and cache respond, and HTTP 503 when the
+    Primary DB is unreachable so load balancers pull unhealthy nodes out of rotation.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = []
+
+    def get(self, request):
+        primary_status = _ping_db('default')
+
+        replica_aliases = ReadReplicaRouter.get_replica_aliases()
+        replica_statuses = {alias: _ping_db(alias) for alias in replica_aliases}
+
+        try:
+            cache.set('__health_ping__', '1', timeout=5)
+            cache_ok = cache.get('__health_ping__') == '1'
+            cache_status = {'status': 'ok' if cache_ok else 'degraded'}
+        except Exception:
+            logger.warning('Health check ping failed for cache backend', exc_info=True)
+            cache_ok = False
+            cache_status = {'status': 'error'}
+
+        primary_ok = primary_status['status'] == 'ok'
+        replicas_ok = all(r['status'] == 'ok' for r in replica_statuses.values())
+
+        if not primary_ok:
+            overall = 'unhealthy'
+            http_status = status.HTTP_503_SERVICE_UNAVAILABLE
+        elif not replicas_ok or not cache_ok:
+            overall = 'degraded'
+            http_status = status.HTTP_200_OK
+        else:
+            overall = 'healthy'
+            http_status = status.HTTP_200_OK
+
+        return Response(
+            {
+                'status': overall,
+                'database': {
+                    'primary': primary_status,
+                    'replicas': replica_statuses,
+                },
+                'cache': cache_status,
+            },
+            status=http_status,
+        )

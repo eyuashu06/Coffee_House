@@ -307,3 +307,73 @@ class UrlMountTests(TestCase):
         """Two namespaced mounts of one app list is unusual; the schema must cope."""
         res = self.client.get('/api/schema/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+
+class ReadReplicaRouterTests(TestCase):
+    """Database load-balancing router tests."""
+
+    def setUp(self):
+        super().setUp()
+        from coffee_project.db_router import ReadReplicaRouter
+
+        self.router = ReadReplicaRouter()
+        ReadReplicaRouter._cycle_cache = None
+        ReadReplicaRouter._cycle_aliases = ()
+
+    def test_falls_back_to_default_without_replicas(self):
+        from apps.menu.models import MenuItem
+
+        with override_settings(DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3'}}):
+            self.assertEqual(self.router.db_for_read(MenuItem), 'default')
+            self.assertEqual(self.router.db_for_write(MenuItem), 'default')
+
+    def test_balances_reads_across_multiple_replicas_and_pins_writes(self):
+        from apps.menu.models import MenuItem
+        from apps.orders.models import Order
+
+        dbs = {
+            'default': {'ENGINE': 'django.db.backends.sqlite3'},
+            'replica_1': {'ENGINE': 'django.db.backends.sqlite3'},
+            'replica_2': {'ENGINE': 'django.db.backends.sqlite3'},
+        }
+        with override_settings(DATABASES=dbs):
+            # Inside TestCase, Django wraps each test in an atomic block; simulate non-atomic read
+            with mock.patch('coffee_project.db_router.connections', {'default': mock.Mock(in_atomic_block=False)}):
+                picks = [self.router.db_for_read(MenuItem) for _ in range(4)]
+                self.assertEqual(picks, ['replica_1', 'replica_2', 'replica_1', 'replica_2'])
+                # Write-critical apps stay on Primary even for reads
+                self.assertEqual(self.router.db_for_read(Order), 'default')
+
+            # Inside an explicit atomic block, reads stay on Primary
+            with mock.patch('coffee_project.db_router.connections', {'default': mock.Mock(in_atomic_block=True)}):
+                self.assertEqual(self.router.db_for_read(MenuItem), 'default')
+
+            self.assertEqual(self.router.db_for_write(MenuItem), 'default')
+            self.assertTrue(self.router.allow_migrate('default', 'menu'))
+            self.assertFalse(self.router.allow_migrate('replica_1', 'menu'))
+
+
+class HealthCheckAndCacheVersioningTests(TestCase):
+    """Verify /api/v1/health/ and non-destructive catalog cache invalidation."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.client = APIClient()
+
+    def test_health_check_endpoint_returns_healthy(self):
+        res = self.client.get('/api/v1/health/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['status'], 'healthy')
+        self.assertEqual(res.data['database']['primary']['status'], 'ok')
+        self.assertEqual(res.data['cache']['status'], 'ok')
+
+    def test_catalog_cache_bump_preserves_unrelated_keys(self):
+        from apps.menu.views import _bump_catalog_cache_version, _get_catalog_cache_version
+
+        cache.set('throttle_test_key', 'keep-me', timeout=60)
+        v1 = _get_catalog_cache_version()
+        _bump_catalog_cache_version()
+        v2 = _get_catalog_cache_version()
+        self.assertGreater(v2, v1)
+        self.assertEqual(cache.get('throttle_test_key'), 'keep-me')
