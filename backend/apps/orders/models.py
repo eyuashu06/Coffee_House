@@ -156,13 +156,15 @@ class RestaurantSettings(models.Model):
     @property
     def is_currently_open(self):
         """
-        Returns true if the venue is currently open, accounting for both manual toggle
-        and the operating hours schedule.
+        Returns true if the venue is currently open, accounting for manual toggle
+        and, when auto_schedule is enabled, the operating hours schedule.
         """
         if not self.is_open:
             return False
         # When running in automated test suite, do not block order creation tests due to clock
         if getattr(settings, 'TESTING', False):
+            return True
+        if not self.auto_schedule:
             return True
         return self.is_store_within_operating_hours()
 

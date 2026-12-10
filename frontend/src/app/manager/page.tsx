@@ -1380,8 +1380,9 @@ export default function ManagerDashboard() {
       });
       if (res.ok) {
         const data = await res.json();
-        setIsOpen(typeof data.is_open === 'boolean' ? data.is_open : nextOpen);
-        setActionMsg(`${t('Cafe is now')} ${nextOpen ? t('OPEN') : t('CLOSED')}`);
+        const actualOpen = typeof data.is_open === 'boolean' ? data.is_open : nextOpen;
+        setIsOpen(actualOpen);
+        setActionMsg(`${t('Cafe is now')} ${actualOpen ? t('OPEN') : t('CLOSED')}`);
         setTimeout(() => setActionMsg(null), 3000);
       } else {
         setActionMsg(t('Failed to update store status.'));
@@ -1821,21 +1822,21 @@ export default function ManagerDashboard() {
           </button>
 
           {/* Theme, Notifications, Dashboard & Profile Icon Pair */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            <ThemeToggle className="h-8 w-8 shrink-0 cursor-pointer" />
-            <NotificationsDropdown />
+          <div className="flex items-center gap-1 sm:gap-1.5 flex-nowrap shrink-0">
+            <ThemeToggle className="!h-8 !w-8 shrink-0 cursor-pointer" />
+            <NotificationsDropdown buttonClassName="w-8 h-8" />
             <button
               type="button"
               onClick={() => setActiveTab('dashboard')}
               aria-label={t('Dashboard')}
               title={t('Dashboard')}
-              className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-full border text-[12px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0 ${
+              className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-full border text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0 whitespace-nowrap ${
                 activeTab === 'dashboard'
                   ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
                   : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
               }`}
             >
-              <i className="ph ph-gauge text-[16px]"></i>
+              <i className="ph ph-gauge text-[15px]"></i>
               <span className="hidden sm:inline">{t('Dashboard')}</span>
             </button>
             <ProfileDropdown isManagerPage={true} />
@@ -1847,46 +1848,51 @@ export default function ManagerDashboard() {
       <main className="flex-1 p-3.5 sm:p-6 md:p-10 md:h-screen overflow-y-auto pb-24 md:pb-10">
         
         {/* DESKTOP Store Overview Card (hidden on mobile, because mobile top bar already displays status and tools) */}
-        <div className="hidden md:flex relative z-30 flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6 sm:mb-8 bg-surface-2 border border-[var(--border)] p-4 sm:p-5 rounded-[18px]">
-          <div>
-            <h1 className="font-display text-[26px] md:text-[32px] leading-none mb-1 text-[var(--text)]">{t('Store Overview')}</h1>
-            <p className="text-[var(--muted)] text-[14.5px]">{t('Manage incoming orders and store status.')}</p>
+        <div className="hidden md:flex relative z-30 flex-col 2xl:flex-row 2xl:items-center justify-between gap-3.5 mb-6 sm:mb-8 bg-surface-2 border border-[var(--border)] p-4 sm:p-5 rounded-[18px]">
+          <div className="min-w-0">
+            <h1 className="font-display text-[24px] lg:text-[28px] leading-none mb-1 text-[var(--text)]">{t('Store Overview')}</h1>
+            <p className="text-[var(--muted)] text-[13.5px]">{t('Manage incoming orders and store status.')}</p>
           </div>
-          <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface border border-[var(--border)] shrink-0">
-              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isOpen ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}></span>
-              <span className="text-[13.5px] font-bold tracking-wide whitespace-nowrap">
-                {isOpen ? t('STORE OPEN') : t('STORE CLOSED')}
-              </span>
+          <div className="flex items-center justify-between 2xl:justify-end gap-2 flex-nowrap min-w-0">
+            <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+              <div className="h-8 flex items-center gap-1.5 px-2.5 rounded-full bg-surface border border-[var(--border)] shrink-0">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${isOpen ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}></span>
+                <span className="text-[11px] font-bold tracking-wide whitespace-nowrap">
+                  {isOpen ? t('STORE OPEN') : t('STORE CLOSED')}
+                </span>
+              </div>
+
+              <button 
+                type="button"
+                onClick={toggleStoreStatus}
+                className={`h-8 px-2.5 rounded-full text-[11px] font-bold transition-all shadow-sm flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 ${
+                  isOpen 
+                    ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30 hover:bg-rose-500/20' 
+                    : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20'
+                }`}
+              >
+                <i className={`ph ${isOpen ? 'ph-door' : 'ph-door-open'} text-[13px]`}></i>
+                <span>{isOpen ? t('Close Store') : t('Open Store')}</span>
+              </button>
             </div>
 
-            <button 
-              type="button"
-              onClick={toggleStoreStatus}
-              className={`h-9 px-4 rounded-full text-[12.5px] font-bold transition-all shadow-sm flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 ${
-                isOpen 
-                  ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/30 hover:bg-rose-500/20' 
-                  : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20'
-              }`}
-            >
-              <i className={`ph ${isOpen ? 'ph-door' : 'ph-door-open'} text-sm`}></i>
-              <span>{isOpen ? t('Close Store') : t('Open Store')}</span>
-            </button>
-
-            <LanguageToggle className="h-9 px-3 rounded-full border border-[var(--border)] text-[var(--muted)] text-[13.5px] flex items-center gap-1.5 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors whitespace-nowrap cursor-pointer shrink-0" />
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <ThemeToggle className="h-9 w-9 shrink-0 cursor-pointer" />
-              <NotificationsDropdown />
+            <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+              <LanguageToggle
+                iconSize={15}
+                className="h-8 px-2.5 rounded-full border border-[var(--border)] text-[var(--muted)] text-[11px] font-semibold flex items-center gap-1 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors whitespace-nowrap cursor-pointer shrink-0"
+              />
+              <ThemeToggle className="!h-8 !w-8 shrink-0 cursor-pointer" />
+              <NotificationsDropdown buttonClassName="w-8 h-8" />
               <button
                 type="button"
                 onClick={() => setActiveTab('dashboard')}
-                className={`h-9 px-3 rounded-full border text-[12.5px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                className={`h-8 px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer shrink-0 ${
                   activeTab === 'dashboard'
                     ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
                     : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
                 }`}
               >
-                <i className="ph ph-gauge text-[15px]"></i>
+                <i className="ph ph-gauge text-[14px]"></i>
                 <span>{t('Dashboard')}</span>
               </button>
               <ProfileDropdown isManagerPage={true} />

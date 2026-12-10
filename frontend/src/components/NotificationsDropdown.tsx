@@ -64,7 +64,7 @@ export function resolveNotificationTarget(notification: Notification, userRole?:
   return isStaff ? '/manager?tab=orders' : '/account?tab=orders';
 }
 
-export default function NotificationsDropdown() {
+export default function NotificationsDropdown({ buttonClassName = '' }: { buttonClassName?: string }) {
   const { user } = useAuth();
   const { t, language } = useLanguage();
   const router = useRouter();
@@ -189,13 +189,15 @@ export default function NotificationsDropdown() {
         }}
         aria-label={t('Notifications')}
         aria-expanded={isOpen}
-        className={`relative w-9.5 h-9.5 flex items-center justify-center rounded-full transition-all border cursor-pointer shrink-0 ${
+        className={`relative flex items-center justify-center rounded-full transition-all border cursor-pointer shrink-0 ${
+          buttonClassName || 'w-9.5 h-9.5'
+        } ${
           isOpen
             ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] shadow-md'
             : 'bg-surface-2 border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
         }`}
       >
-        <i className="ph ph-bell text-[19px]"></i>
+        <i className="ph ph-bell text-[17px]"></i>
         {unreadCount > 0 && (
           <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shadow-[0_2px_8px_rgba(239,68,68,0.5)] animate-pulse">
             {unreadCount}

@@ -206,11 +206,10 @@ export default function CartDrawer({
         }
         if (venueRes.ok) {
           const venue = await venueRes.json();
-          const openByHours = isWithinEthiopianOperatingHours();
           const storeAvailable = venue.is_currently_open !== undefined
             ? Boolean(venue.is_currently_open)
             : (venue.is_open !== false);
-          setIsClosedStore(!storeAvailable || !openByHours);
+          setIsClosedStore(!storeAvailable);
           setOpeningHours(venue.opening_hours || '');
           setOpeningHoursAm(venue.opening_hours_am || '');
         } else {

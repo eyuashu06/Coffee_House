@@ -436,7 +436,7 @@ def execute_tool(name, args, ctx):
             ctx.remember_number(token)
         return {
             'name': 'Buna Hub (Coffee House)',
-            'open_now': venue.is_open,
+            'open_now': venue.is_currently_open,
             'opening_hours': venue.opening_hours,
             'address': venue.address,
             'phone': venue.contact_phone,

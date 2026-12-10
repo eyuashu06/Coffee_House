@@ -198,7 +198,6 @@ export default function Home() {
 
     useEffect(() => {
         const checkStoreStatus = async () => {
-            const withinHours = isWithinEthiopianOperatingHours();
             try {
                 const res = await apiFetch('/api/v1/restaurant-settings/');
                 if (res.ok) {
@@ -206,12 +205,12 @@ export default function Home() {
                     const backendOpen = data.is_currently_open !== undefined
                         ? Boolean(data.is_currently_open)
                         : (data.is_open !== false);
-                    setIsOpenNow(backendOpen && withinHours);
+                    setIsOpenNow(backendOpen);
                     return;
                 }
             } catch {}
 
-            setIsOpenNow(withinHours);
+            setIsOpenNow(isWithinEthiopianOperatingHours());
         };
 
         checkStoreStatus();

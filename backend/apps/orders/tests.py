@@ -853,6 +853,45 @@ class RestaurantSettingsApiTests(TestCase):
         self.assertTrue(venue.is_store_within_operating_hours(sun_open))
         self.assertFalse(venue.is_store_within_operating_hours(sun_closed))
 
+    def test_manager_can_reopen_store_after_auto_close_outside_operating_hours(self):
+        from django.test import override_settings
+
+        venue = RestaurantSettings.get_settings()
+        venue.is_open = True
+        venue.auto_schedule = True
+        venue.save()
+
+        self.client.force_authenticate(self.manager)
+        with override_settings(TESTING=False), mock.patch.object(
+            RestaurantSettings, 'is_store_within_operating_hours', return_value=False
+        ):
+            # Auto-closed outside operating hours
+            res_closed = self.client.get('/api/v1/restaurant-settings/')
+            self.assertEqual(res_closed.status_code, status.HTTP_200_OK)
+            self.assertFalse(res_closed.data['is_open'])
+            self.assertFalse(res_closed.data['is_currently_open'])
+
+            # Manager manually re-opens the store -> disables auto_schedule and stays open
+            res_open = self.client.patch(
+                '/api/v1/restaurant-settings/',
+                {'is_open': True, 'auto_schedule': False},
+                format='json',
+            )
+            self.assertEqual(res_open.status_code, status.HTTP_200_OK)
+            self.assertTrue(res_open.data['is_open'])
+            self.assertTrue(res_open.data['is_currently_open'])
+            self.assertFalse(res_open.data['auto_schedule'])
+
+            # Manager closes it again -> re-enables auto_schedule and returns closed
+            res_reclose = self.client.patch(
+                '/api/v1/restaurant-settings/',
+                {'is_open': False, 'auto_schedule': True},
+                format='json',
+            )
+            self.assertEqual(res_reclose.status_code, status.HTTP_200_OK)
+            self.assertFalse(res_reclose.data['is_open'])
+            self.assertFalse(res_reclose.data['is_currently_open'])
+
 
 class OrderLifecycleAutoAdvanceTests(TestCase):
     def setUp(self):

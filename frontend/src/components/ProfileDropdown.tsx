@@ -256,26 +256,34 @@ export default function ProfileDropdown({
             aria-expanded={isOpen}
             aria-haspopup="true"
             aria-label={t('Account')}
-            className={`h-9.5 w-9.5 sm:w-auto p-0 sm:px-3 rounded-full border transition-all flex items-center justify-center sm:justify-start gap-2 select-none cursor-pointer group shrink-0 ${
+            className={`${
+              isManagerPage ? 'h-8 w-8 lg:w-auto p-0 lg:px-2.5 gap-1.5' : 'h-9.5 w-9.5 sm:w-auto p-0 sm:px-3 gap-2'
+            } rounded-full border transition-all flex items-center justify-center sm:justify-start select-none cursor-pointer group shrink-0 ${
               isOpen
                 ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] shadow-md'
                 : 'bg-surface-2 border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
             }`}
           >
             {/* User Avatar Circle */}
-            <div className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-xs flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform">
+            <div className={`${
+              isManagerPage ? 'w-6 h-6 text-[11px]' : 'w-7 h-7 text-xs'
+            } rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform`}>
               {initial}
             </div>
 
             {/* Display Name */}
-            <span className="hidden sm:inline text-[13.5px] font-medium max-w-[110px] sm:max-w-[140px] truncate leading-none">
+            <span className={`${
+              isManagerPage ? 'hidden lg:inline text-[11.5px] max-w-[85px]' : 'hidden sm:inline text-[13.5px] max-w-[110px] sm:max-w-[140px]'
+            } font-medium truncate leading-none`}>
               {displayName}
             </span>
 
             {/* Staff Role Badge on Trigger */}
             {isStaff && (
               <span
-                className={`hidden md:inline-block px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase rounded-full border ${roleBadgeColor}`}
+                className={`${
+                  isManagerPage ? 'hidden xl:inline-block px-1.5 py-0.5 text-[9px]' : 'hidden md:inline-block px-1.5 py-0.5 text-[9.5px]'
+                } font-extrabold uppercase rounded-full border ${roleBadgeColor}`}
               >
                 {roleLabel}
               </span>
@@ -283,7 +291,9 @@ export default function ProfileDropdown({
 
             {/* Caret Chevron */}
             <i
-              className={`hidden sm:inline ph ph-caret-down text-[13px] transition-transform duration-200 ${
+              className={`${
+                isManagerPage ? 'hidden lg:inline text-[11px]' : 'hidden sm:inline text-[13px]'
+              } ph ph-caret-down transition-transform duration-200 ${
                 isOpen ? 'rotate-180 text-[var(--accent)]' : 'text-[var(--muted)] group-hover:text-[var(--accent)]'
               }`}
             ></i>

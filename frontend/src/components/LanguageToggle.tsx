@@ -13,10 +13,12 @@ import { useLanguage } from '../context/LanguageContext';
 export default function LanguageToggle({
   className = '',
   compact = false,
+  iconSize = 18,
 }: {
   className?: string;
   /** Icon-only form for tight headers. */
   compact?: boolean;
+  iconSize?: number;
 }) {
   const { language, toggleLanguage } = useLanguage();
 
@@ -43,8 +45,8 @@ export default function LanguageToggle({
       {/* The material-symbols font renders as text ligatures; explicit font size and
           line-height ensure crisp icon rendering without layout shifts. */}
       <span
-        className="material-symbols-outlined text-[18px] leading-none"
-        style={{ fontSize: 18, lineHeight: 1, display: 'inline-block', fontVariationSettings: "'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20" }}
+        className="material-symbols-outlined leading-none"
+        style={{ fontSize: iconSize, lineHeight: 1, display: 'inline-block', fontVariationSettings: "'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20" }}
         suppressHydrationWarning
       >
         translate
