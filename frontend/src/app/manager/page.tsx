@@ -321,6 +321,8 @@ export default function ManagerDashboard() {
   const pollBusy = useRef(false);
   const pollFailures = useRef(0);
   const pollPausedUntil = useRef(0);
+  const lastLiveVersion = useRef<{ orders: number; reservations: number } | null>(null);
+  const lastFullSyncAt = useRef(0);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [selectedReceiptOrder, setSelectedReceiptOrder] = useState<Order | null>(null);
   const [rejectOrder, setRejectOrder] = useState<Order | null>(null);
@@ -623,20 +625,48 @@ export default function ManagerDashboard() {
   }, [user, activeTab, fetchReport]);
 
   /**
-   * One live-refresh round: orders, revenue and reservations.
+   * Sub-3s live-refresh loop for orders, revenue, and reservations.
    *
-   * Guarded because three requests every 5 seconds is already a real load on the
-   * API: overlapping rounds are skipped, a hidden tab does not poll, and failures
-   * back off (5s → 10s → 20s → 40s, capped at a minute) instead of hammering a
-   * backend that is answering 502. That repeated hammering is what filled the
-   * console with hundreds of failed requests.
+   * Polls the zero-DB `/api/v1/live-version/` endpoint every 2 seconds and only
+   * triggers full `orders`, `analytics`, and `reservations` queries when a shared
+   * revision changes (or every 30s as a safety sync). Failures back off
+   * exponentially (5s → 10s → 20s → 40s, capped at 60s).
    */
-  const pollLive = async () => {
+  const pollLive = async (force = false) => {
     if (pollBusy.current) return;
     if (typeof document !== 'undefined' && document.hidden) return;
-    if (Date.now() < pollPausedUntil.current) return;
+    if (!force && Date.now() < pollPausedUntil.current) return;
     pollBusy.current = true;
     try {
+      let shouldFetchFull = force || lastLiveVersion.current === null || (Date.now() - lastFullSyncAt.current >= 30_000);
+      try {
+        const revRes = await apiFetch('/api/v1/live-version/');
+        if (revRes.ok) {
+          const revData = await revRes.json();
+          const nextOrders = Number(revData?.orders || 0);
+          const nextReservations = Number(revData?.reservations || 0);
+          if (
+            !lastLiveVersion.current ||
+            lastLiveVersion.current.orders !== nextOrders ||
+            lastLiveVersion.current.reservations !== nextReservations
+          ) {
+            shouldFetchFull = true;
+          }
+          lastLiveVersion.current = { orders: nextOrders, reservations: nextReservations };
+        } else if (revRes.status >= 500) {
+          shouldFetchFull = true;
+        }
+      } catch {
+        shouldFetchFull = true;
+      }
+
+      if (!shouldFetchFull) {
+        pollFailures.current = 0;
+        pollPausedUntil.current = 0;
+        setLiveError(false);
+        return;
+      }
+
       const results = await Promise.all([fetchOrders(), fetchAnalytics(), fetchReservations()]);
       const failed = results.some(ok => ok === false);
       if (failed) {
@@ -646,6 +676,7 @@ export default function ManagerDashboard() {
       } else {
         pollFailures.current = 0;
         pollPausedUntil.current = 0;
+        lastFullSyncAt.current = Date.now();
       }
       setLiveError(failed);
     } finally {
@@ -659,21 +690,27 @@ export default function ManagerDashboard() {
     fetchMenuItems();
     fetchCategories();
     fetchPaymentAccounts();
-    pollLive();
+    pollLive(true);
 
-    // Poll every 5s so revenue/queue numbers stay live while the tab is open
-    const interval = setInterval(pollLive, 5000);
+    const onFocus = () => {
+      void pollLive(true);
+    };
+
+    // Check shared live-revision every 2s so new paid orders appear within <3s
+    const interval = setInterval(() => {
+      void pollLive(false);
+    }, 2000);
 
     // Catch up immediately when the manager comes back to the tab
-    window.addEventListener('focus', pollLive);
+    window.addEventListener('focus', onFocus);
 
     return () => {
       clearInterval(interval);
-      window.removeEventListener('focus', pollLive);
+      window.removeEventListener('focus', onFocus);
     };
     // Deliberately keyed on `user` alone. The fetchers are plain functions,
     // recreated on every render, so listing them would tear down and rebuild the
-    // 5s interval on every render - a request loop against the API.
+    // interval on every render - a request loop against the API.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
@@ -1915,7 +1952,7 @@ export default function ManagerDashboard() {
             </span>
             <button
               type="button"
-              onClick={() => { pollFailures.current = 0; pollPausedUntil.current = 0; pollLive(); }}
+              onClick={() => { pollFailures.current = 0; pollPausedUntil.current = 0; void pollLive(true); }}
               className="h-9 px-4 rounded-full bg-amber-500/20 border border-amber-500/40 font-semibold text-[13px] hover:bg-amber-500/30 transition-colors"
             >
               {t('Retry now')}

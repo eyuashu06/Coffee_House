@@ -15,6 +15,8 @@ from apps.assistant.reservations import (
     max_guests,
     suggest_alternative_times,
 )
+from apps.core.audit import record_audit_event
+from apps.core.live import bump_live_version
 
 class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Category.objects.all()
@@ -408,6 +410,39 @@ class TableReservationViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         if self.request.user.is_authenticated:
-            serializer.save(user=self.request.user)
+            instance = serializer.save(user=self.request.user)
         else:
-            serializer.save()
+            instance = serializer.save()
+        bump_live_version('reservations')
+        record_audit_event(
+            'reservation.created',
+            actor=self.request.user,
+            target_type='TableReservation',
+            target_id=getattr(instance, 'order_code', None) or instance.pk,
+            details={'party_size': instance.party_size},
+            request=self.request,
+        )
+
+    def perform_update(self, serializer):
+        instance = serializer.save()
+        bump_live_version('reservations')
+        record_audit_event(
+            'reservation.updated',
+            actor=self.request.user,
+            target_type='TableReservation',
+            target_id=getattr(instance, 'order_code', None) or instance.pk,
+            details={'status': getattr(instance, 'status', None)},
+            request=self.request,
+        )
+
+    def perform_destroy(self, instance):
+        res_id = getattr(instance, 'order_code', None) or instance.pk
+        super().perform_destroy(instance)
+        bump_live_version('reservations')
+        record_audit_event(
+            'reservation.deleted',
+            actor=self.request.user,
+            target_type='TableReservation',
+            target_id=res_id,
+            request=self.request,
+        )

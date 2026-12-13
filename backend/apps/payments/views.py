@@ -22,6 +22,8 @@ from .serializers import (
     PaymentAccountSerializer,
 )
 from .links_et import verify_receipt, verify_receipt_image, is_links_et_configured
+from apps.core.audit import record_audit_event
+from apps.core.live import bump_live_version
 from apps.orders.models import Order, OrderStatusHistory
 from apps.accounts.models import normalize_ethiopian_phone
 from apps.accounts.permissions import IsManager
@@ -729,6 +731,7 @@ def reconcile_payment(payment, returned_from_checkout=False, checkout_status='')
             raw_data=json.dumps(data, default=str),
             gateway_status=gateway_status,
         )
+        bump_live_version('orders')
         return 'success'
 
     if gateway.is_terminal_failure(gateway_status):
@@ -854,6 +857,14 @@ class ChapaWebhookView(APIView):
                 return Response({'status': 'ignored', 'reason': f'Unknown event {event!r}'},
                                 status=status.HTTP_200_OK)
 
+            transaction.on_commit(lambda: bump_live_version('orders'))
+            record_audit_event(
+                'payment.webhook_processed',
+                target_type='Payment',
+                target_id=payment.tx_ref,
+                details={'event': lowered, 'payment_status': payment.status},
+                request=request,
+            )
             return Response({'status': 'processed', 'payment_status': payment.status},
                             status=status.HTTP_200_OK)
 
@@ -981,6 +992,15 @@ class ApprovePaymentView(APIView):
                         changed_by=request.user,
                         notes=f'Payment confirmed ({payment.payment_method})',
                     )
+                transaction.on_commit(lambda: bump_live_version('orders'))
+                record_audit_event(
+                    'payment.approved',
+                    actor=request.user,
+                    target_type='Payment',
+                    target_id=payment.tx_ref,
+                    details={'order_number': order.order_number, 'payment_method': payment.payment_method},
+                    request=request,
+                )
                 return Response({
                     'message': f"Payment for Order #{order.order_number} confirmed and approved. Sent to kitchen.",
                     'payment': PaymentSerializer(payment).data,
@@ -1011,6 +1031,15 @@ class ApprovePaymentView(APIView):
                     notes=f'Payment confirmed ({payment.payment_method})',
                 )
 
+            transaction.on_commit(lambda: bump_live_version('orders'))
+            record_audit_event(
+                'payment.approved',
+                actor=request.user,
+                target_type='Payment',
+                target_id=payment.tx_ref,
+                details={'order_number': order.order_number, 'payment_method': payment.payment_method},
+                request=request,
+            )
             return Response({
                 'message': f"Payment for Order #{order.order_number} confirmed and approved. Sent to kitchen.",
                 'payment': PaymentSerializer(payment).data,
@@ -1068,6 +1097,15 @@ class RejectPaymentView(APIView):
                     notes=f"Order cancelled due to payment rejection: {reason}"
                 )
 
+        bump_live_version('orders')
+        record_audit_event(
+            'payment.rejected',
+            actor=request.user,
+            target_type='Payment',
+            target_id=payment.tx_ref,
+            details={'order_number': payment.order.order_number, 'cancel_order': bool(cancel_order)},
+            request=request,
+        )
         return Response({
             'message': f"Payment for Order #{payment.order.order_number} rejected.",
             'payment': PaymentSerializer(payment).data,

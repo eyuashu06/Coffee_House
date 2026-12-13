@@ -438,3 +438,61 @@ class SecurityAndConfigHardeningTests(TestCase):
             cfg = _build_s3_storage_config('buna-media-bucket')
         self.assertEqual(cfg['BACKEND'], 'storages.backends.s3.S3Storage')
         self.assertEqual(cfg['OPTIONS']['bucket_name'], 'buna-media-bucket')
+
+
+class LiveVersionAndAuditTests(TestCase):
+    """Verify shared-cache live revision bumps and structured audit emission."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.client = APIClient()
+
+    def test_live_version_endpoint_reflects_scope_bumps_without_clearing_cache(self):
+        from apps.core.live import bump_live_version
+
+        cache.set('unrelated_throttle_bucket', 'alive', timeout=60)
+        initial = self.client.get('/api/v1/live-version/')
+        self.assertEqual(initial.status_code, status.HTTP_200_OK)
+        self.assertEqual(initial['Cache-Control'], 'no-store')
+        self.assertEqual(initial.data, {'orders': 1, 'reservations': 1, 'menu': 1})
+
+        bump_live_version('orders', 'reservations')
+        bump_live_version('orders')
+
+        updated = self.client.get('/api/v1/live-version/')
+        self.assertEqual(updated.status_code, status.HTTP_200_OK)
+        self.assertEqual(updated.data['orders'], 3)
+        self.assertEqual(updated.data['reservations'], 2)
+        self.assertEqual(updated.data['menu'], 1)
+        self.assertEqual(cache.get('unrelated_throttle_bucket'), 'alive')
+
+    def test_record_audit_event_emits_structured_json(self):
+        import json
+        from types import SimpleNamespace
+        from apps.core.audit import record_audit_event
+
+        actor = SimpleNamespace(is_authenticated=True, id=42, username='manager1', role='MANAGER')
+        fake_req = SimpleNamespace(META={'HTTP_X_FORWARDED_FOR': '198.51.100.2, 10.0.0.1'})
+
+        with self.assertLogs('buna_hub.audit', level='INFO') as logs:
+            record_audit_event(
+                'payment.approved',
+                actor=actor,
+                target_type='Payment',
+                target_id='TX-123',
+                details={'order_number': 'ORD-2026-0001'},
+                request=fake_req,
+            )
+
+        self.assertEqual(len(logs.output), 1)
+        raw_json = logs.output[0].split(':', 2)[-1]
+        payload = json.loads(raw_json)
+        self.assertEqual(payload['action'], 'payment.approved')
+        self.assertEqual(payload['actor_id'], 42)
+        self.assertEqual(payload['actor_username'], 'manager1')
+        self.assertEqual(payload['actor_role'], 'MANAGER')
+        self.assertEqual(payload['target_type'], 'Payment')
+        self.assertEqual(payload['target_id'], 'TX-123')
+        self.assertEqual(payload['ip'], '198.51.100.2')
+        self.assertEqual(payload['details'], {'order_number': 'ORD-2026-0001'})

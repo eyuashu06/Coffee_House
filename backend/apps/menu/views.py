@@ -16,6 +16,8 @@ from .serializers import (
     PromotionalEventSerializer,
 )
 from apps.accounts.permissions import IsManager
+from apps.core.audit import record_audit_event
+from apps.core.live import bump_live_version
 
 CATALOG_CACHE_VERSION_KEY = 'catalog_cache_version'
 CATALOG_PRIMARY_PIN_KEY = 'catalog_primary_pin'
@@ -81,16 +83,45 @@ class CategoryViewSet(viewsets.ModelViewSet):
         return response
 
     def perform_create(self, serializer):
-        super().perform_create(serializer)
+        instance = serializer.save()
         _bump_catalog_cache_version()
+        bump_live_version('menu')
+        record_audit_event(
+            'category.created',
+            actor=self.request.user,
+            target_type='Category',
+            target_id=instance.pk,
+            details={'name': instance.name},
+            request=self.request,
+        )
 
     def perform_update(self, serializer):
-        super().perform_update(serializer)
+        instance = serializer.save()
         _bump_catalog_cache_version()
+        bump_live_version('menu')
+        record_audit_event(
+            'category.updated',
+            actor=self.request.user,
+            target_type='Category',
+            target_id=instance.pk,
+            details={'name': instance.name},
+            request=self.request,
+        )
 
     def perform_destroy(self, instance):
+        cat_id = instance.pk
+        cat_name = instance.name
         super().perform_destroy(instance)
         _bump_catalog_cache_version()
+        bump_live_version('menu')
+        record_audit_event(
+            'category.deleted',
+            actor=self.request.user,
+            target_type='Category',
+            target_id=cat_id,
+            details={'name': cat_name},
+            request=self.request,
+        )
 
 
 class MenuItemViewSet(viewsets.ModelViewSet):
@@ -151,16 +182,49 @@ class MenuItemViewSet(viewsets.ModelViewSet):
         return response
 
     def perform_create(self, serializer):
-        super().perform_create(serializer)
+        instance = serializer.save()
         _bump_catalog_cache_version()
+        bump_live_version('menu')
+        record_audit_event(
+            'menu_item.created',
+            actor=self.request.user,
+            target_type='MenuItem',
+            target_id=instance.pk,
+            details={'name': instance.name, 'price_etb': str(instance.price_etb)},
+            request=self.request,
+        )
 
     def perform_update(self, serializer):
-        super().perform_update(serializer)
+        instance = serializer.save()
         _bump_catalog_cache_version()
+        bump_live_version('menu')
+        record_audit_event(
+            'menu_item.updated',
+            actor=self.request.user,
+            target_type='MenuItem',
+            target_id=instance.pk,
+            details={
+                'name': instance.name,
+                'price_etb': str(instance.price_etb),
+                'is_available': instance.is_available,
+            },
+            request=self.request,
+        )
 
     def perform_destroy(self, instance):
+        item_id = instance.pk
+        item_name = instance.name
         super().perform_destroy(instance)
         _bump_catalog_cache_version()
+        bump_live_version('menu')
+        record_audit_event(
+            'menu_item.deleted',
+            actor=self.request.user,
+            target_type='MenuItem',
+            target_id=item_id,
+            details={'name': item_name},
+            request=self.request,
+        )
 
 
 class CafeSettingsView(APIView):
@@ -194,6 +258,15 @@ class CafeSettingsView(APIView):
             rs.save()
         except Exception:
             pass
+        bump_live_version('menu')
+        record_audit_event(
+            'cafe_settings.updated',
+            actor=request.user,
+            target_type='CafeSettings',
+            target_id=settings_obj.pk,
+            details={'fields': sorted(request.data.keys())},
+            request=request,
+        )
         return Response(serializer.data)
 
     def put(self, request):

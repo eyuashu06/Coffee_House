@@ -10,6 +10,7 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.live import get_live_versions
 from coffee_project.db_router import ReadReplicaRouter
 
 logger = logging.getLogger(__name__)
@@ -78,3 +79,18 @@ class HealthCheckView(APIView):
             },
             status=http_status,
         )
+
+
+class LiveVersionView(APIView):
+    """
+    Zero-DB shared-cache revision probe for sub-3s dashboard and tracker updates.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = []
+
+    def get(self, request):
+        resp = Response(get_live_versions(), status=status.HTTP_200_OK)
+        resp['Cache-Control'] = 'no-store'
+        return resp

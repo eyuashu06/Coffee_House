@@ -20,6 +20,8 @@ from .serializers import (
 from apps.payments.models import Payment
 from .workflow import assert_transition, InvalidTransition
 from apps.accounts.permissions import IsManager, IsOwnerOrManager
+from apps.core.audit import record_audit_event
+from apps.core.live import bump_live_version
 from apps.core.throttling import ScopedThrottle
 
 
@@ -181,6 +183,7 @@ class OrderViewSet(viewsets.ModelViewSet):
             changed_by=self.request.user if self.request.user.is_authenticated else None,
             notes='Order created'
         )
+        bump_live_version('orders')
 
     @action(detail=True, methods=['get'])
     def receipt(self, request, pk=None):
@@ -312,6 +315,15 @@ class OrderViewSet(viewsets.ModelViewSet):
                 'Prep time updated' if is_noop else f'Status changed to {new_status}',
             )
         )
+        bump_live_version('orders')
+        record_audit_event(
+            'order.status_updated',
+            actor=request.user,
+            target_type='Order',
+            target_id=order.order_number or order.pk,
+            details={'status': order.status, 'estimated_prep_minutes': order.estimated_prep_minutes},
+            request=request,
+        )
 
         return Response(
             OrderSerializer(order, context={'request': request}).data,
@@ -353,6 +365,15 @@ class OrderViewSet(viewsets.ModelViewSet):
             status='CANCELLED',
             changed_by=request.user,
             notes=reason,
+        )
+        bump_live_version('orders')
+        record_audit_event(
+            'order.cancelled',
+            actor=request.user,
+            target_type='Order',
+            target_id=order.order_number or order.pk,
+            details={'reason': reason},
+            request=request,
         )
 
         return Response(
@@ -488,5 +509,14 @@ class RestaurantSettingsView(APIView):
         serializer = RestaurantSettingsSerializer(settings_obj, data=data, partial=True)
         if serializer.is_valid():
             serializer.save()
+            bump_live_version('menu')
+            record_audit_event(
+                'restaurant_settings.updated',
+                actor=request.user,
+                target_type='RestaurantSettings',
+                target_id=settings_obj.pk,
+                details={'fields': sorted(data.keys())},
+                request=request,
+            )
             return Response(serializer.data, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
