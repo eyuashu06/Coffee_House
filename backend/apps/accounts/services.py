@@ -124,8 +124,12 @@ def send_otp_sms(phone, otp_code, sender_id=None):
     if not sender_id:
         sender_id = getattr(settings, 'ESMS_SENDER_ID', 'BunaHub')
 
-    api_key = getattr(settings, 'ESMS_API_KEY', 'esms_live_1634eb3a37c43f6d08531e703f0a55aa')
-    api_url = getattr(settings, 'ESMS_API_URL', 'https://sms.esmsafrica.io/api/messages/send')
+    api_key = (getattr(settings, 'ESMS_API_KEY', '') or '').strip()
+    api_url = (getattr(settings, 'ESMS_API_URL', 'https://sms.esmsafrica.io/api/messages/send') or '').strip()
+
+    if not api_key:
+        logger.info("No SMS gateway API key configured; skipping external SMS dispatch for %s.", plus_phone)
+        return False, {'error': 'No SMS gateway configured.'}
 
     payload = {
         'to': plus_phone,

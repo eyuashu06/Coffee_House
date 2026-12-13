@@ -377,3 +377,38 @@ class HealthCheckAndCacheVersioningTests(TestCase):
         v2 = _get_catalog_cache_version()
         self.assertGreater(v2, v1)
         self.assertEqual(cache.get('throttle_test_key'), 'keep-me')
+
+
+class SecurityAndConfigHardeningTests(TestCase):
+    """Guard against hardcoded credentials and unsafe DB/SMS fallbacks."""
+
+    def test_settings_contains_no_hardcoded_secret_literals(self):
+        from pathlib import Path
+
+        settings_path = Path(__file__).resolve().parents[2] / 'coffee_project' / 'settings.py'
+        source = settings_path.read_text(encoding='utf-8')
+        forbidden_markers = (
+            'DEFAULT_NEON_DATABASE_URL',
+            'CHASECK_TEST-',
+            'CHAPUBK_TEST-',
+            'vk_live_',
+            'txb_',
+            'esms_live_',
+            'ICR3X8',
+            'npg_',
+            'mmry aavx',
+            'NkU1iFiDH',
+        )
+        for marker in forbidden_markers:
+            self.assertNotIn(marker, source, f'Hardcoded secret marker found in settings.py: {marker}')
+
+    def test_send_otp_sms_skips_network_when_unconfigured(self):
+        from apps.accounts.services import send_otp_sms
+
+        with override_settings(TEXTBEE_API_KEY='', SMSETHIOPIA_API_KEY='', ESMS_API_KEY=''):
+            with mock.patch('apps.accounts.services.urllib.request.urlopen') as mock_urlopen:
+                sent, details = send_otp_sms('+251911223344', '123456')
+
+        self.assertFalse(sent)
+        self.assertEqual(details.get('error'), 'No SMS gateway configured.')
+        mock_urlopen.assert_not_called()

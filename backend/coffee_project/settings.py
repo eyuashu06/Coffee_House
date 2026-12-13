@@ -63,6 +63,7 @@ else:
 # Signed cookies (session, CSRF, JWT) may only travel over HTTPS when in production.
 COOKIE_SECURE = SECURE_SSL or IS_PRODUCTION_RENDER
 SESSION_COOKIE_SECURE = COOKIE_SECURE
+SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SECURE = COOKIE_SECURE
 SIMPLEJWT_COOKIE_SECURE = COOKIE_SECURE
 SESSION_COOKIE_SAMESITE = 'None' if COOKIE_SECURE else 'Lax'
@@ -202,15 +203,9 @@ WSGI_APPLICATION = 'coffee_project.wsgi.application'
 # 2. DATABASE_URL with postgres/postgresql scheme (e.g., Neon / Render deployment).
 # 3. Optional DATABASE_REPLICA_URL or comma-separated DATABASE_REPLICA_URLS for
 #    read/write database load balancing via ReadReplicaRouter.
-# 4. MySQL via DATABASE_URL or individual MYSQL_* environment variables.
-#    In local environments, if MySQL is unreachable or credentials fail (e.g.
-#    Access Denied 1045), it gracefully falls back to SQLite (`db.sqlite3`).
-DEFAULT_NEON_DATABASE_URL = (
-    "postgresql://neondb_owner:npg_CIOW2eZXB8Fr@"
-    "ep-broad-river-b9juu2bu-pooler.c-7.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
-)
-
-
+# 4. MySQL via DATABASE_URL (mysql://...) or individual MYSQL_* environment variables.
+#    In local environments (non-production or DEBUG=1), if MySQL is unreachable, it
+#    gracefully falls back to SQLite (`db.sqlite3`).
 def _build_postgres_db_config(db_url, is_migration_cmd=False):
     """Build a Django PostgreSQL DATABASES entry from a postgres:// URL."""
     from urllib.parse import urlparse, unquote
@@ -256,21 +251,6 @@ def _build_postgres_db_config(db_url, is_migration_cmd=False):
 
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 
-# Guarantee Neon PostgreSQL in production (Render) and prevent accidental localhost/MySQL fallbacks:
-# If DATABASE_URL is unset, or has placeholder localhost/MySQL values, or we're on Render without an explicit postgres URL:
-_is_placeholder_or_unreachable_mysql = (
-    not DATABASE_URL
-    or 'localhost' in DATABASE_URL
-    or '127.0.0.1' in DATABASE_URL
-    or 'coffee_user' in DATABASE_URL
-    or DATABASE_URL.startswith('mysql://')
-)
-
-if (IS_PRODUCTION_RENDER or _is_placeholder_or_unreachable_mysql) and not (
-    DATABASE_URL and DATABASE_URL.startswith(('postgres://', 'postgresql://')) and 'localhost' not in DATABASE_URL
-):
-    DATABASE_URL = DEFAULT_NEON_DATABASE_URL
-
 use_sqlite_forced = os.environ.get('USE_SQLITE', 'false').lower() == 'true'
 
 if use_sqlite_forced:
@@ -296,6 +276,11 @@ else:
             DATABASES = {'default': _pg_cfg}
         else:
             _parsed = urlparse(DATABASE_URL)
+            if _parsed.scheme and _parsed.scheme not in ('mysql', 'mysql2'):
+                raise RuntimeError(
+                    f"Unsupported DATABASE_URL scheme '{_parsed.scheme}'. "
+                    "Use postgres://, postgresql://, or mysql://, or set USE_SQLITE=true."
+                )
             _db_name = _parsed.path.lstrip('/')
             _db_user = unquote(_parsed.username or '')
             _db_password = unquote(_parsed.password or '')
@@ -321,18 +306,17 @@ else:
             )
             conn.close()
         except Exception as _e:
-            if IS_PRODUCTION_RENDER or DEFAULT_NEON_DATABASE_URL:
-                print(f"[settings.py] Notice: MySQL not reachable at {_db_host}:{_db_port}. Switching to Neon PostgreSQL.", file=_sys.stderr)
-                DATABASES = {
-                    'default': _build_postgres_db_config(
-                        DEFAULT_NEON_DATABASE_URL, is_migration_cmd=_is_migration_cmd
-                    )
-                }
-                _is_postgres = True
-                use_sqlite = False
-            else:
-                print(f"[settings.py] Warning: Could not connect to MySQL at {_db_host}:{_db_port} ({_e}). Falling back to SQLite.", file=_sys.stderr)
-                use_sqlite = True
+            if IS_PRODUCTION_RENDER and not DEBUG:
+                raise RuntimeError(
+                    f"Production database unreachable (MySQL {_db_host}:{_db_port} failed: {_e}) "
+                    "and no PostgreSQL DATABASE_URL is configured. Set DATABASE_URL or USE_SQLITE=true."
+                ) from _e
+            print(
+                f"[settings.py] Warning: Could not connect to MySQL at {_db_host}:{_db_port} ({_e}). "
+                "Falling back to SQLite.",
+                file=_sys.stderr,
+            )
+            use_sqlite = True
 
         if use_sqlite:
             data_dir = os.environ.get('DATA_DIR', '').strip()
@@ -470,14 +454,14 @@ FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000').strip().r
 
 # Chapa Payment Gateway Credentials. They live only in .env (git-ignored) - never
 # as literals here, so a checkout of this repo cannot leak a live merchant key.
-CHAPA_SECRET_KEY = os.environ.get('CHAPA_SECRET_KEY', 'CHASECK_TEST-UMHsYkPPXIFHkoPbm38QkV9OpBh0y4vD').strip()
-CHAPA_PUBLIC_KEY = os.environ.get('CHAPA_PUBLIC_KEY', 'CHAPUBK_TEST-GYDsYiZ6dmnDWjiYLCbe7JMIm6R52LYD').strip()
-CHAPA_ENCRYPTION_KEY = os.environ.get('CHAPA_ENCRYPTION_KEY', 'NkU1iFiDH7h9MB7mhOclw4cN').strip()
+CHAPA_SECRET_KEY = os.environ.get('CHAPA_SECRET_KEY', '').strip()
+CHAPA_PUBLIC_KEY = os.environ.get('CHAPA_PUBLIC_KEY', '').strip()
+CHAPA_ENCRYPTION_KEY = os.environ.get('CHAPA_ENCRYPTION_KEY', '').strip()
 CHAPA_API_URL = os.environ.get('CHAPA_API_URL', 'https://api.chapa.co/v1')
 # Chapa signs webhooks with the webhook secret. Unsigned webhooks are rejected:
 # the endpoint is public, so accepting them would let anyone POST a fake
 # "payment.success" and mark any order paid.
-CHAPA_WEBHOOK_SECRET = os.environ.get('CHAPA_WEBHOOK_SECRET', 'NkU1iFiDH7h9MB7mhOclw4cN').strip()
+CHAPA_WEBHOOK_SECRET = os.environ.get('CHAPA_WEBHOOK_SECRET', '').strip()
 # Where Chapa sends its server-to-server callback. This must be the API host, not
 # the frontend: the request never carries the customer's cookie, and on localhost
 # the frontend origin cannot be reached from the internet at all.
@@ -497,24 +481,26 @@ CHAPA_FALLBACK_EMAIL = os.environ.get('CHAPA_FALLBACK_EMAIL', 'customer@gmail.co
 REQUIRE_EMAIL_MX = os.environ.get('REQUIRE_EMAIL_MX', 'True').lower() in ('1', 'true', 'yes')
 
 # links.et Ethiopian Bank & Mobile Money Verifier API
-LINKS_ET_API_KEY = os.environ.get('LINKS_ET_API_KEY', 'vk_live_GjM1JhdXLtd-yy3-DHLWtlSYeRgovWyd').strip()
+LINKS_ET_API_KEY = os.environ.get('LINKS_ET_API_KEY', '').strip()
 
 # TextBee (https://textbee.dev/) Android SMS Gateway
-TEXTBEE_API_KEY = os.environ.get(
-    'TEXTBEE_API_KEY',
-    os.environ.get('APPTESTBEE_API_KEY', 'txb_8YlrCxV1gXLIIlMskNtAOBTlk77gSghl')
+TEXTBEE_API_KEY = (
+    os.environ.get('TEXTBEE_API_KEY')
+    or os.environ.get('APPTESTBEE_API_KEY')
+    or ''
 ).strip()
 TEXTBEE_API_URL = os.environ.get('TEXTBEE_API_URL', 'https://api.textbee.dev/api/v1/gateway/send-sms').strip()
 
 # SMSEthiopia (https://smsethiopia.com/) for Phone OTP Verification (Primary)
-SMSETHIOPIA_API_KEY = os.environ.get(
-    'SMSETHIOPIA_API_KEY',
-    os.environ.get('SMS_ETHIOPIA_API_KEY', 'ICR3X8DLTMDAPOQVE6RGOTVIUNI6IOT6W8TA6GY5')
+SMSETHIOPIA_API_KEY = (
+    os.environ.get('SMSETHIOPIA_API_KEY')
+    or os.environ.get('SMS_ETHIOPIA_API_KEY')
+    or ''
 ).strip()
 SMSETHIOPIA_API_URL = os.environ.get('SMSETHIOPIA_API_URL', 'https://smsethiopia.com/api/sms/send').strip()
 
 # eSMS Africa SMS Gateway (https://sms.esmsafrica.io/) (Fallback)
-ESMS_API_KEY = os.environ.get('ESMS_API_KEY', 'esms_live_1634eb3a37c43f6d08531e703f0a55aa').strip()
+ESMS_API_KEY = os.environ.get('ESMS_API_KEY', '').strip()
 ESMS_API_URL = os.environ.get('ESMS_API_URL', 'https://sms.esmsafrica.io/api/messages/send').strip()
 ESMS_SENDER_ID = os.environ.get('ESMS_SENDER_ID', 'BunaHub').strip()
 LINKS_ET_API_URL = os.environ.get('LINKS_ET_API_URL', 'https://links.et').rstrip('/')
@@ -525,9 +511,6 @@ LINKS_ET_TIMEOUT = int(os.environ.get('LINKS_ET_TIMEOUT', '25'))
 # settlement time so a customer who pays at the last moment is not closed out on top
 # of their money.
 ORDER_PAYMENT_WINDOW_MINUTES = int(os.environ.get('ORDER_PAYMENT_WINDOW_MINUTES', '30'))
-
-# Console Email for local development
-EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 
 # CORS & REST Framework
 # Note: CORS_ALLOW_ALL_ORIGINS=True is incompatible with CORS_ALLOW_CREDENTIALS=True
@@ -586,14 +569,8 @@ for _origin in _extra_csrf:
             CSRF_TRUSTED_ORIGINS.append(_origin)
     else:
         logging.info(f"Production mode: ignoring env CSRF origin '{_origin}'.")
-for _origin in _extra_csrf:
-    if _origin not in CSRF_TRUSTED_ORIGINS:
-        CSRF_TRUSTED_ORIGINS.append(_origin)
-# In development, allow cookies to be sent through the Next.js rewrite proxy
-SESSION_COOKIE_SAMESITE = 'Lax'
-SESSION_COOKIE_HTTPONLY = True
-# SIMPLEJWT_COOKIE_SECURE is set from SECURE_SSL near the top of this file, next to the
-# session and CSRF equivalents, so all four cookies follow one switch.
+# SIMPLEJWT_COOKIE_SECURE and SESSION_COOKIE_SAMESITE are set from COOKIE_SECURE
+# near the top of this file, so all cookies follow one switch.
 
 # Whether the password-reset endpoint may hand back a working reset token in its
 # response body. That convenience makes every registered account takeable by anyone
@@ -670,13 +647,13 @@ except Exception:
 import sys
 TESTING = 'test' in sys.argv or any('test' in arg for arg in sys.argv)
 
-# Email configuration for OTP & transactional delivery (Gmail SMTP)
-GMAIL_USER = os.environ.get('GMAIL_USER', 'eashenafi82@gmail.com').strip()
-GMAIL_APP_PASSWORD = os.environ.get('GMAIL_APP_PASSWORD', 'mmry aavx sceg ckid').strip().replace(' ', '')
+# Email configuration for OTP & transactional delivery (Gmail SMTP when configured)
+GMAIL_USER = os.environ.get('GMAIL_USER', '').strip()
+GMAIL_APP_PASSWORD = os.environ.get('GMAIL_APP_PASSWORD', '').strip().replace(' ', '')
 
 if TESTING:
     EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
-else:
+elif GMAIL_USER and GMAIL_APP_PASSWORD:
     EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
     EMAIL_HOST = 'smtp.gmail.com'
     EMAIL_PORT = 587
@@ -684,9 +661,14 @@ else:
     EMAIL_HOST_USER = GMAIL_USER
     EMAIL_HOST_PASSWORD = GMAIL_APP_PASSWORD
     EMAIL_TIMEOUT = 10
+else:
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 
-DEFAULT_FROM_EMAIL = f"Artisanal Coffee Reserve <{GMAIL_USER}>"
-SERVER_EMAIL = GMAIL_USER
+DEFAULT_FROM_EMAIL = os.environ.get(
+    'DEFAULT_FROM_EMAIL',
+    f"Artisanal Coffee Reserve <{GMAIL_USER or 'noreply@bunahub.local'}>",
+)
+SERVER_EMAIL = GMAIL_USER or 'noreply@bunahub.local'
 
 
 
