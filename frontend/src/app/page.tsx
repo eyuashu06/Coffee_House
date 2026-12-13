@@ -2017,8 +2017,19 @@ export default function Home() {
                                 )}
                             </div>
                         </div>
-                        <div className="mt-14 pt-6 border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-2 text-[13.5px] text-[var(--muted)]">
+                        <div className="mt-14 pt-6 border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-3 text-[13.5px] text-[var(--muted)]">
                             <span>© 2026 {t(cafeSettings.cafe_name || 'Buna Hub')} · {t('Come, drink coffee')}</span>
+                            <div className="flex flex-wrap items-center justify-center gap-4">
+                                <Link href="/support" className="hover:text-[var(--accent)] transition-colors">
+                                    {language === 'am' ? 'ድጋፍ' : 'Support'}
+                                </Link>
+                                <Link href="/terms" className="hover:text-[var(--accent)] transition-colors">
+                                    {language === 'am' ? 'ውሎች እና ተመላሽ' : 'Terms & Refunds'}
+                                </Link>
+                                <Link href="/privacy" className="hover:text-[var(--accent)] transition-colors">
+                                    {language === 'am' ? 'ግላዊነት' : 'Privacy'}
+                                </Link>
+                            </div>
                             <span>{t('Photography: Pexels & Unsplash contributors')}</span>
                         </div>
                     </div>
