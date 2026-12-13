@@ -424,21 +424,51 @@ TIME_ZONE = 'Africa/Addis_Ababa'
 USE_I18N = True
 USE_TZ = True
 
+def _build_s3_storage_config(bucket_name):
+    """Build S3-compatible STORAGES['default'] config when a bucket is configured."""
+    try:
+        import storages.backends.s3  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            'S3_BUCKET_NAME is set but django-storages[s3] is not installed.'
+        ) from exc
+    return {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': bucket_name,
+            'endpoint_url': os.environ.get('S3_ENDPOINT_URL', '').strip() or None,
+            'region_name': os.environ.get('S3_REGION_NAME', 'us-east-1').strip() or None,
+            'custom_domain': os.environ.get('S3_CUSTOM_DOMAIN', '').strip() or None,
+            'default_acl': None,
+            'querystring_auth': _env_flag('S3_QUERYSTRING_AUTH', 'false'),
+            'file_overwrite': False,
+        },
+    }
+
+
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+S3_BUCKET_NAME = (os.environ.get('S3_BUCKET_NAME') or os.environ.get('AWS_STORAGE_BUCKET_NAME') or '').strip()
 if not _TESTING_EARLY:
+    if S3_BUCKET_NAME:
+        _default_storage = _build_s3_storage_config(S3_BUCKET_NAME)
+    else:
+        _default_storage = {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        }
     try:
         import whitenoise  # noqa: F401
-        STORAGES = {
-            'default': {
-                'BACKEND': 'django.core.files.storage.FileSystemStorage',
-            },
-            'staticfiles': {
-                'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
-            },
+        _staticfiles_storage = {
+            'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
         }
     except ImportError:
-        pass
+        _staticfiles_storage = {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        }
+    STORAGES = {
+        'default': _default_storage,
+        'staticfiles': _staticfiles_storage,
+    }
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 

@@ -412,3 +412,29 @@ class SecurityAndConfigHardeningTests(TestCase):
         self.assertFalse(sent)
         self.assertEqual(details.get('error'), 'No SMS gateway configured.')
         mock_urlopen.assert_not_called()
+
+    def test_s3_bucket_requires_django_storages_when_enabled(self):
+        import sys
+        import types
+        from coffee_project.settings import _build_s3_storage_config
+
+        with mock.patch.dict(sys.modules, {'storages': None, 'storages.backends': None, 'storages.backends.s3': None}):
+            with self.assertRaises(RuntimeError):
+                _build_s3_storage_config('buna-media-bucket')
+
+        fake_s3 = types.ModuleType('storages.backends.s3')
+        fake_backends = types.ModuleType('storages.backends')
+        fake_storages = types.ModuleType('storages')
+        fake_backends.s3 = fake_s3
+        fake_storages.backends = fake_backends
+        with mock.patch.dict(
+            sys.modules,
+            {
+                'storages': fake_storages,
+                'storages.backends': fake_backends,
+                'storages.backends.s3': fake_s3,
+            },
+        ):
+            cfg = _build_s3_storage_config('buna-media-bucket')
+        self.assertEqual(cfg['BACKEND'], 'storages.backends.s3.S3Storage')
+        self.assertEqual(cfg['OPTIONS']['bucket_name'], 'buna-media-bucket')

@@ -15,7 +15,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 ENV PYTHONUNBUFFERED=1 \
-    RENDER=true \
     PORT=8000 \
     GUNICORN_WORKERS=3 \
     GUNICORN_THREADS=4 \

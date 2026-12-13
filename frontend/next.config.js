@@ -4,12 +4,6 @@ const nextConfig = {
   output: 'standalone',
   compress: true,
   poweredByHeader: false,
-  typescript: {
-    ignoreBuildErrors: true,
-  },
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
   // Don't bounce /api/... calls through a 308 just to drop the trailing slash —
   // Django serves both variants and the extra hop only adds latency.
   skipTrailingSlashRedirect: true,
