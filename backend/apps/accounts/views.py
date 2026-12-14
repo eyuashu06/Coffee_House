@@ -271,7 +271,7 @@ class PasswordResetRequestView(APIView):
             frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
             reset_url = f"{frontend_url}/reset-password?uid={uidb64}&token={token}"
 
-            subject = "Your Artisanal Coffee Password Reset OTP Code"
+            subject = "Your Coffee House Password Reset OTP Code"
             plain_message = (
                 f"Hello {user.get_short_name() or user.username},\n\n"
                 f"Your password recovery verification code is:\n\n"
@@ -279,14 +279,14 @@ class PasswordResetRequestView(APIView):
                 f"This code will expire in 15 minutes. Enter this code on the reset page to set a new password.\n\n"
                 f"Alternatively, you may reset your password using this link:\n{reset_url}\n\n"
                 f"If you did not request this code, you can safely ignore this email.\n\n"
-                f"Artisanal Coffee Reserve Team"
+                f"Coffee House Team"
             )
             html_message = f"""<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #0c0a09; color: #f5f5f4; margin: 0; padding: 24px;">
   <div style="max-width: 520px; margin: 0 auto; background: #1c1917; border: 1px solid #292524; border-radius: 16px; padding: 32px; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
-    <h2 style="color: #f7b5be; margin-top: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.5px;">Artisanal Coffee Reserve</h2>
+    <h2 style="color: #f7b5be; margin-top: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.5px;">Coffee House</h2>
     <p style="font-size: 15px; line-height: 1.5; color: #d6d3d1;">Hello {user.get_short_name() or user.username},</p>
     <p style="font-size: 15px; line-height: 1.5; color: #d6d3d1;">We received a request to recover your password. Use the 6-digit verification code below:</p>
     <div style="margin: 28px 0; text-align: center;">
