@@ -222,6 +222,225 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
   const sessionIdRef = useRef<string>('');
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  // Draggable launcher & chat panel state (touch + mouse via Pointer Events).
+  const POS_STORAGE_KEY = 'buna_assistant_pos';
+  const EDGE_PADDING = 12;
+  const DRAG_THRESHOLD_PX = 6;
+  const [buttonPos, setButtonPos] = useState<{ x: number; y: number } | null>(null);
+  const [panelPos, setPanelPos] = useState<{ x: number; y: number } | null>(null);
+  const [viewport, setViewport] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [isDraggingLauncher, setIsDraggingLauncher] = useState(false);
+  const [isDraggingPanel, setIsDraggingPanel] = useState(false);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const launcherDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+  } | null>(null);
+  const panelDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const getViewportSize = useCallback(() => {
+    const w = window.innerWidth;
+    const h = window.visualViewport?.height ?? window.innerHeight;
+    return { w, h };
+  }, []);
+
+  const clampToViewport = useCallback(
+    (x: number, y: number, el: HTMLElement | null, fallbackW: number, fallbackH: number) => {
+      const { w: vw, h: vh } = getViewportSize();
+      const w = el?.offsetWidth || fallbackW;
+      const h = el?.offsetHeight || fallbackH;
+      return {
+        x: Math.max(EDGE_PADDING, Math.min(x, Math.max(EDGE_PADDING, vw - w - EDGE_PADDING))),
+        y: Math.max(EDGE_PADDING, Math.min(y, Math.max(EDGE_PADDING, vh - h - EDGE_PADDING))),
+      };
+    },
+    [getViewportSize]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setViewport(getViewportSize());
+    try {
+      const saved = window.localStorage.getItem(POS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
+          setButtonPos(clampToViewport(parsed.x, parsed.y, launcherRef.current, 150, 46));
+        }
+      }
+    } catch {
+      // ignore malformed saved coordinates
+    }
+
+    const handleResize = () => {
+      setViewport(getViewportSize());
+      setButtonPos(prev => (prev ? clampToViewport(prev.x, prev.y, launcherRef.current, 150, 46) : prev));
+      setPanelPos(prev => (prev ? clampToViewport(prev.x, prev.y, panelRef.current, 360, 420) : prev));
+    };
+
+    window.addEventListener('resize', handleResize);
+    window.visualViewport?.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.visualViewport?.removeEventListener('resize', handleResize);
+    };
+  }, [clampToViewport, getViewportSize]);
+
+  const handleLauncherPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    launcherDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unsupported
+    }
+  };
+
+  const handleLauncherPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = launcherDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      drag.moved = true;
+      setIsDraggingLauncher(true);
+    }
+    const next = clampToViewport(drag.originX + dx, drag.originY + dy, launcherRef.current, 150, 46);
+    setButtonPos(next);
+  };
+
+  const finishLauncherDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = launcherDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    if (drag.moved) {
+      suppressClickRef.current = true;
+      setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 120);
+      setButtonPos(current => {
+        if (current && typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(current));
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return current;
+      });
+    }
+    launcherDragRef.current = null;
+    setIsDraggingLauncher(false);
+  };
+
+  const handlePanelPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+    const panelEl = panelRef.current;
+    if (!panelEl) return;
+    const rect = panelEl.getBoundingClientRect();
+    panelDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+    };
+    setIsDraggingPanel(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handlePanelPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panelDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    const next = clampToViewport(drag.originX + dx, drag.originY + dy, panelRef.current, 360, 420);
+    setPanelPos(next);
+  };
+
+  const finishPanelDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panelDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    panelDragRef.current = null;
+    setIsDraggingPanel(false);
+  };
+
+  const computedPanelStyle: React.CSSProperties | undefined = (() => {
+    if (panelPos) {
+      return { left: panelPos.x, top: panelPos.y, right: 'auto', bottom: 'auto' };
+    }
+    if (!buttonPos || viewport.w === 0 || viewport.h === 0) return undefined;
+
+    const btnW = launcherRef.current?.offsetWidth || 150;
+    const btnH = launcherRef.current?.offsetHeight || 46;
+    const isMobile = viewport.w < 640;
+    const openAbove = buttonPos.y + btnH / 2 > viewport.h / 2;
+    const gap = 10;
+
+    const verticalStyle: React.CSSProperties = openAbove
+      ? {
+          bottom: Math.max(EDGE_PADDING, viewport.h - buttonPos.y + gap),
+          top: 'auto',
+          maxHeight: Math.min(600, Math.max(240, buttonPos.y - gap - EDGE_PADDING)),
+        }
+      : {
+          top: Math.max(EDGE_PADDING, buttonPos.y + btnH + gap),
+          bottom: 'auto',
+          maxHeight: Math.min(600, Math.max(240, viewport.h - (buttonPos.y + btnH + gap) - EDGE_PADDING)),
+        };
+
+    if (isMobile) {
+      return {
+        left: EDGE_PADDING,
+        right: EDGE_PADDING,
+        ...verticalStyle,
+      };
+    }
+
+    const panelWidth = 420;
+    const left = Math.max(16, Math.min(buttonPos.x, viewport.w - panelWidth - 16));
+    return {
+      left,
+      right: 'auto',
+      ...verticalStyle,
+    };
+  })();
+
   useEffect(() => {
     // Stable conversation id so the assistant keeps short-term context
     if (typeof window !== 'undefined') {
@@ -358,13 +577,27 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
     <>
       {/* Launcher */}
       <button
+        ref={launcherRef}
+        type="button"
+        onPointerDown={handleLauncherPointerDown}
+        onPointerMove={handleLauncherPointerMove}
+        onPointerUp={finishLauncherDrag}
+        onPointerCancel={finishLauncherDrag}
         onClick={() => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
+          }
+          setPanelPos(null);
           setIsOpen(v => !v);
           setUnread(0);
         }}
+        style={buttonPos ? { left: buttonPos.x, top: buttonPos.y, right: 'auto', bottom: 'auto' } : undefined}
+        title={t('Drag to move')}
         aria-label={t('Buna Hub Assistant')}
-        className="fixed bottom-20 sm:bottom-6 left-4 sm:left-6 z-40 flex items-center gap-2 px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-xs sm:text-sm shadow-[0_10px_30px_rgba(0,0,0,0.3)] hover:brightness-110 active:scale-95 transition-all"
+        className={`fixed ${buttonPos ? '' : 'bottom-20 sm:bottom-6 left-4 sm:left-6'} z-40 flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 sm:py-3 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-xs sm:text-sm shadow-[0_10px_30px_rgba(0,0,0,0.3)] hover:brightness-110 active:scale-95 touch-none select-none ${isDraggingLauncher ? 'cursor-grabbing scale-105 transition-none' : 'cursor-grab transition-all'}`}
       >
+        <i className="ph ph-dots-six-vertical text-sm opacity-75 -ml-0.5" aria-hidden="true"></i>
         <i className={`ph ${isOpen ? 'ph-x' : 'ph-chat-circle-dots'} text-xl`}></i>
         <span className="inline">{isOpen ? t('Close') : t('Ask Assistant')}</span>
         {unread > 0 && !isOpen && (
@@ -375,9 +608,20 @@ export default function AssistantChat({ onAddToCart, onOpenCart }: AssistantChat
       </button>
 
       {isOpen && (
-        <div className="fixed bottom-32 sm:bottom-24 left-3 right-3 sm:left-6 sm:right-auto z-40 sm:w-[420px] h-[min(70dvh,calc(100dvh-13rem))] sm:h-[70vh] max-h-[600px] bg-surface border border-[var(--border)] rounded-2xl shadow-2xl flex flex-col overflow-hidden overscroll-contain">
-          {/* Header */}
-          <div className="px-4 py-3 bg-surface-2 border-b border-[var(--border)] flex items-center justify-between">
+        <div
+          ref={panelRef}
+          style={computedPanelStyle}
+          className={`fixed ${computedPanelStyle ? '' : 'bottom-32 sm:bottom-24 left-3 right-3 sm:left-6 sm:right-auto'} z-40 sm:w-[420px] h-[min(70dvh,calc(100dvh-13rem))] sm:h-[70vh] max-h-[600px] bg-surface border border-[var(--border)] rounded-2xl shadow-2xl flex flex-col overflow-hidden overscroll-contain ${isDraggingPanel ? 'select-none' : ''}`}
+        >
+          {/* Header (drag handle) */}
+          <div
+            onPointerDown={handlePanelPointerDown}
+            onPointerMove={handlePanelPointerMove}
+            onPointerUp={finishPanelDrag}
+            onPointerCancel={finishPanelDrag}
+            title={t('Drag to move')}
+            className={`px-4 py-3 bg-surface-2 border-b border-[var(--border)] flex items-center justify-between touch-none select-none ${isDraggingPanel ? 'cursor-grabbing' : 'cursor-grab'}`}
+          >
             <div className="flex items-center gap-3 min-w-0">
               <span className="w-9 h-9 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)] flex items-center justify-center text-[var(--accent)]">
                 <i className="ph ph-coffee-bean text-lg"></i>
