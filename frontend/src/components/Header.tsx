@@ -31,7 +31,7 @@ export default function Header({ cartCount, onOpenCart, onOpenSommelier }: Heade
               <span className="material-symbols-outlined text-[var(--accent)] text-lg sm:text-xl">local_cafe</span>
             </div>
             <div className="flex flex-col min-w-0">
-              <span className="font-display text-sm sm:text-lg text-[var(--accent)] tracking-wide font-bold truncate">{t('Artisanal Reserve')}</span>
+              <span className="font-display text-sm sm:text-lg text-[var(--accent)] tracking-wide font-bold truncate">{t('Coffee House')}</span>
               <span className="hidden sm:inline text-[10px] uppercase tracking-widest text-[var(--muted)] truncate">{t('Craft Micro-Lot Roasters')}</span>
             </div>
           </Link>
