@@ -780,12 +780,13 @@ class ManualPaymentAndApprovalTests(TestCase):
             'reference': 'FT263003P3GC',
             'message': 'Verified at Commercial Bank of Ethiopia (CBE)',
         }
-        res = self.client.post('/api/v1/payments/initialize/', {
-            'order_id': self.order.id,
-            'payment_method': 'cbebirr',
-            'phone_number': '+251911998877',
-            'transaction_reference': 'v2-hfHCxNHQzq8MIgKx3LKC',
-        })
+        with self.settings(LINKS_ET_API_KEY='test-links-et-api-key'):
+            res = self.client.post('/api/v1/payments/initialize/', {
+                'order_id': self.order.id,
+                'payment_method': 'cbebirr',
+                'phone_number': '+251911998877',
+                'transaction_reference': 'v2-hfHCxNHQzq8MIgKx3LKC',
+            })
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertTrue(res.data.get('verified'))
         mock_verify.assert_called_once()
