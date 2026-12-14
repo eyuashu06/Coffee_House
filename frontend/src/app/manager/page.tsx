@@ -4130,7 +4130,7 @@ export default function ManagerDashboard() {
                       type="text"
                       value={brandForm.tagline}
                       onChange={(e) => setBrandForm({ ...brandForm, tagline: e.target.value })}
-                      placeholder="Artisanal Reserve"
+                      placeholder="Coffee House"
                       className="w-full h-11 px-4 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[14px] focus:border-[var(--accent)] focus:outline-none"
                     />
                   </div>
