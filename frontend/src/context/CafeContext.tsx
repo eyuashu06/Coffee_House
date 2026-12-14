@@ -135,7 +135,7 @@ interface CafeContextType {
 
 const DEFAULT_SETTINGS: CafeSettings = {
   cafe_name: 'Buna Hub',
-  tagline: 'Artisanal Reserve',
+  tagline: 'Coffee House',
   description: 'An Ethiopian coffee house in Piassa — coffee ceremony, slow teas, and a kitchen that stays open late.',
   primary_phone: '+251 11 555 0148',
   contact_email: 'selam@bunahub.et',
