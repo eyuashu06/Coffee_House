@@ -1,7 +1,7 @@
-// Service Worker for Artisanal Reserve Coffee PWA
+// Service Worker for Coffee House PWA
 //
 // Bump this whenever a deploy changes the app.
-const CACHE_NAME = 'artisanal-coffee-cache-v8';
+const CACHE_NAME = 'coffee-house-cache-v9';
 const ASSETS_TO_CACHE = [
   '/',
   '/manifest.json',
@@ -54,7 +54,10 @@ self.addEventListener('activate', (event) => {
       }
       return Promise.all(
         cacheNames.map((cache) => {
-          if (cache.startsWith('artisanal-coffee-cache-') && cache !== CACHE_NAME) {
+          if (
+            (cache.startsWith('artisanal-coffee-cache-') || cache.startsWith('coffee-house-cache-')) &&
+            cache !== CACHE_NAME
+          ) {
             return caches.delete(cache);
           }
           return undefined;
