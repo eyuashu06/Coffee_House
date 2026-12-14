@@ -21,10 +21,37 @@ function readThemeCookie(): Theme {
   return value === 'light' ? 'light' : 'dark';
 }
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://bunahub.pro.et';
+
 export const metadata: Metadata = {
-  title: 'Artisanal Reserve | Micro-Lot Coffee & AI Sommelier',
+  metadataBase: new URL(SITE_URL),
+  title: 'Coffee House',
   description: 'Single-origin micro-lots, signature espresso infusions, and AI RAG Coffee Sommelier recommendations.',
   manifest: '/manifest.json',
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: '48x48' },
+      { url: '/icon-192.png', type: 'image/png', sizes: '192x192' },
+      { url: '/icon-512.png', type: 'image/png', sizes: '512x512' },
+    ],
+    shortcut: ['/favicon.ico'],
+    apple: [{ url: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+  },
+  openGraph: {
+    title: 'Coffee House',
+    description: 'Single-origin micro-lots, signature espresso infusions, and AI RAG Coffee Sommelier recommendations.',
+    url: SITE_URL,
+    siteName: 'Coffee House',
+    type: 'website',
+    images: [
+      {
+        url: '/icon-512.png',
+        width: 512,
+        height: 512,
+        alt: 'Coffee House',
+      },
+    ],
+  },
 };
 
 export const viewport: Viewport = {
