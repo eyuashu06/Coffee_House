@@ -932,13 +932,13 @@ export default function Home() {
 
     const heroSlides: Slide[] = heroSource.map((s) => ({
         src: s.src,
-        alt: s.alt || 'Buna Hub cafe photograph',
+        alt: t(s.alt || 'Buna Hub cafe photograph'),
         caption: s.caption ? t(s.caption) : undefined,
     }));
 
     const diningSlides: Slide[] = diningSource.map((s) => ({
         src: s.src,
-        alt: s.alt || 'Buna Hub cafe photograph',
+        alt: t(s.alt || 'Buna Hub cafe photograph'),
         caption: s.caption ? t(s.caption) : undefined,
     }));
 
@@ -1718,7 +1718,7 @@ export default function Home() {
                                     <div className="hidden xl:block relative min-h-[440px]">
                                         <img
                                             src="/images/ethiopian_pizza_cafe_2.jpg"
-                                            alt="Table with freshly baked artisan pizza and traditional Ethiopian coffee"
+                                            alt={t('Table with freshly baked artisan pizza and traditional Ethiopian coffee')}
                                             decoding="async"
                                             loading="lazy"
                                             className="absolute inset-0 w-full h-full object-cover"
@@ -2018,7 +2018,6 @@ export default function Home() {
                             </div>
                         </div>
                         <div className="mt-14 pt-6 border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-3 text-[13.5px] text-[var(--muted)]">
-                            <span>© 2026 {t(cafeSettings.cafe_name || 'Buna Hub')} · {t('Come, drink coffee')}</span>
                             <div className="flex flex-wrap items-center justify-center gap-4">
                                 <Link href="/support" className="hover:text-[var(--accent)] transition-colors">
                                     {language === 'am' ? 'ድጋፍ' : 'Support'}
@@ -2030,7 +2029,7 @@ export default function Home() {
                                     {language === 'am' ? 'ግላዊነት' : 'Privacy'}
                                 </Link>
                             </div>
-                            <span>{t('Photography: Pexels & Unsplash contributors')}</span>
+                            <span>© 2026 {t(cafeSettings.cafe_name || 'Buna Hub')} · {t('Come, drink coffee')}</span>
                         </div>
                     </div>
                 </footer>
