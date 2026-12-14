@@ -243,6 +243,7 @@ export const translations: Record<string, string> = {
   'Ask Assistant': 'ረዳቱን ጠይቅ',
   'Ask Buna': 'ረዳቱን ጠይቅ',
   'Buna Hub Assistant': 'የቡና ሀብ ረዳት',
+  'Drag to move': 'ለማንቀሳቀስ ይጎትቱ',
   'Menu & reservations help': 'ስለ ሜኑ እና ቦታ ማስያዝ እርዳታ',
   'Start a new conversation': 'አዲስ ውይይት ጀምር',
   'Checking the menu…': 'ሜኑውን በመፈለግ ላይ…',
