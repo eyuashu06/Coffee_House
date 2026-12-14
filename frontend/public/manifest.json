@@ -1,6 +1,6 @@
 {
-  "name": "Artisanal Reserve Coffee & Food",
-  "short_name": "Artisanal Cafe",
+  "name": "Coffee House",
+  "short_name": "Coffee House",
   "description": "Order coffee, tea, drinks and fast food for delivery, pickup or dine-in.",
   "start_url": "/",
   "display": "standalone",
@@ -12,13 +12,19 @@
       "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
