@@ -104,18 +104,6 @@ Key management capabilities:
 
 ---
 
-## 🔑 Pre-Seeded Demo Accounts
-
-When initial database migrations and seeding run, the following demo accounts are created:
-
-| Role | Username / Email | Password | Access Level |
-| :--- | :--- | :--- | :--- |
-| **Admin** | `admin` *(or `admin@gmail.com`)* | `password` | Full system access, Django Admin, Manager Portal |
-| **Manager** | `manager` *(or `manager@gmail.com`)* | `password` | Staff Portal, Kitchen Display, Payment Verifications |
-| **Customer** | `customer` *(or `customer@gmail.com`)* | `password` | Standard patron account with pre-filled profile |
-
-*(Guests can also check out without prior registration using phone number and SMS OTP).*
-
 ---
 
 ## 🚀 Getting Started
