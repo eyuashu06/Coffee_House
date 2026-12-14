@@ -100,6 +100,8 @@ if _render_host and _render_host not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_render_host)
 if '.onrender.com' not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append('.onrender.com')
+if '.bunahub.pro.et' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append('.bunahub.pro.et')
 
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -573,6 +575,7 @@ for _origin in _extra_cors:
 CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^https://.*\.vercel\.app$",
     r"^https://.*\.onrender\.com$",
+    r"^https://([a-z0-9-]+\.)?bunahub\.pro\.et$",
 ]
 CORS_ALLOW_CREDENTIALS = True
 CORS_EXPOSE_HEADERS = ['Content-Type', 'Set-Cookie']
@@ -583,6 +586,8 @@ CSRF_TRUSTED_ORIGINS = [
     'http://127.0.0.1:3000',
     'https://*.vercel.app',
     'https://*.onrender.com',
+    'https://bunahub.pro.et',
+    'https://www.bunahub.pro.et',
 ]
 if _frontend_url and _frontend_url not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(_frontend_url)
@@ -648,7 +653,7 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    'TITLE': 'Artisanal Reserve Food & Coffee Ordering API',
+    'TITLE': 'Coffee House',
     'DESCRIPTION': 'Production REST API for menu, orders, cart, manager dashboard, and Chapa payments.',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
@@ -696,7 +701,7 @@ else:
 
 DEFAULT_FROM_EMAIL = os.environ.get(
     'DEFAULT_FROM_EMAIL',
-    f"Artisanal Coffee Reserve <{GMAIL_USER or 'noreply@bunahub.local'}>",
+    f"Coffee House <{GMAIL_USER or 'noreply@bunahub.local'}>",
 )
 SERVER_EMAIL = GMAIL_USER or 'noreply@bunahub.local'
 
