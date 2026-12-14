@@ -380,7 +380,7 @@ export default function AuthModal({
                 : mode === 'LOGIN'
                 ? (language === 'am' ? 'የይለፍ ቃል መግቢያ' : 'Unified Account Sign In')
                 : mode === 'REGISTER'
-                ? t('Join Artisanal Reserve')
+                ? t('Join Coffee House')
                 : t('Reset Password')}
             </h3>
           </div>
