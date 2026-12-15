@@ -40,7 +40,7 @@ class HealthCheckView(APIView):
     authentication_classes = []
     throttle_classes = []
 
-    def get(self, request):
+    def _evaluate_health(self):
         primary_status = _ping_db('default')
 
         replica_aliases = ReadReplicaRouter.get_replica_aliases()
@@ -68,17 +68,24 @@ class HealthCheckView(APIView):
             overall = 'healthy'
             http_status = status.HTTP_200_OK
 
-        return Response(
-            {
-                'status': overall,
-                'database': {
-                    'primary': primary_status,
-                    'replicas': replica_statuses,
-                },
-                'cache': cache_status,
+        payload = {
+            'status': overall,
+            'database': {
+                'primary': primary_status,
+                'replicas': replica_statuses,
             },
-            status=http_status,
-        )
+            'cache': cache_status,
+        }
+        return payload, http_status
+
+    def get(self, request):
+        payload, http_status = self._evaluate_health()
+        return Response(payload, status=http_status)
+
+    def head(self, request):
+        """Return status only without body bytes to satisfy Gunicorn RFC 9110 checks."""
+        _, http_status = self._evaluate_health()
+        return Response(status=http_status)
 
 
 class LiveVersionView(APIView):
