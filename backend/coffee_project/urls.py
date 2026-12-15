@@ -18,9 +18,11 @@ v1_patterns = [
     path('', include('api.urls')),
 ]
 
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 
 def root_status_view(request):
+    if request.method == 'HEAD':
+        return HttpResponse(status=200, content_type='application/json')
     return JsonResponse({
         'status': 'online',
         'service': 'Coffee House Backend API',
