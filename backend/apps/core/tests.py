@@ -368,6 +368,15 @@ class HealthCheckAndCacheVersioningTests(TestCase):
         self.assertEqual(res.data['database']['primary']['status'], 'ok')
         self.assertEqual(res.data['cache']['status'], 'ok')
 
+    def test_head_requests_return_empty_body(self):
+        root_res = self.client.head('/')
+        self.assertEqual(root_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(root_res.content, b'')
+
+        health_res = self.client.head('/api/v1/health/')
+        self.assertEqual(health_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(health_res.content, b'')
+
     def test_catalog_cache_bump_preserves_unrelated_keys(self):
         from apps.menu.views import _bump_catalog_cache_version, _get_catalog_cache_version
 
