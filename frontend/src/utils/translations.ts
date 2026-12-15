@@ -1140,6 +1140,227 @@ export const translations: Record<string, string> = {
   'Double cheeseburger layered with melted cheddar and crisp greens': 'በቀለጠ ቼዳር ቺዝ እና ትኩስ ሰላጣ የተዘጋጀ ድርብ ቺዝበርገር',
   'Wood-fired cheese pizza sliced fresh on an oak board with herbs': 'በእንጨት ሰሌዳ ላይ ትኩስ የተቆረጠ በእሳት የተጋገረ የቺዝ ፒዛ',
   'Table with freshly baked artisan pizza and traditional Ethiopian coffee': 'ትኩስ የተጋገረ ፒዛና ባህላዊ የኢትዮጵያ ቡና የቀረበበት ጠረጴዛ',
+
+  // ── Account, Cart, Payment, Profile & Manager UI ──────────────────────
+  'Amount to pay:': 'የሚከፈለው መጠን፦',
+  'Amount:': 'መጠን፦',
+  'Bank Reference:': 'የባንክ ማመሳከሪያ፦',
+  'Cash Payment Submitted — Waiting for Staff Approval upon delivery/pickup/table.':
+    'የጥሬ ገንዘብ ክፍያ ተመዝግቧል — በማድረስ/በመደብር/በጠረጴዛ ጊዜ የሠራተኛ ማረጋገጫ በመጠባበቅ ላይ።',
+  'Chapa payment has not finished confirming yet. You can return to Chapa and pay again or try another method.':
+    'የቻፓ ክፍያው ገና አልተረጋገጠም። ወደ ቻፓ ተመልሰው መክፈል ወይም ሌላ የክፍያ ዘዴ መምረጥ ይችላሉ።',
+  'Checking Chapa status…': 'የቻፓ ሁኔታን በመፈተሽ ላይ…',
+  'Could not open Chapa checkout. Please try again.': 'የቻፓ ክፍያ ገጽን መክፈት አልተቻለም። እባክዎ እንደገና ይሞክሩ።',
+  'Failed to add address. Please check the fields and try again.':
+    'አድራሻውን መጨመር አልተቻለም። እባክዎ መረጃዎቹን አረጋግጠው እንደገና ይሞክሩ።',
+  'Go Back to Chapa & Pay': 'ወደ ቻፓ ተመለስና ክፈል',
+  'Method:': 'ዘዴ፦',
+  'Network error while connecting to Chapa. Please try again.':
+    'ከቻፓ ጋር ሲገናኝ የኔትወርክ ስህተት አጋጥሟል። እባክዎ እንደገና ይሞክሩ።',
+  'Once the manager verifies the transfer in the account, the kitchen will immediately begin preparing your order.':
+    'አስተዳዳሪው ገንዘቡ መግባቱን ካረጋገጠ በኋላ ወጥ ቤቱ ወዲያውኑ ትዕዛዝዎን ማዘጋጀት ይጀምራል።',
+  'Opening Chapa…': 'ቻፓን በመክፈት ላይ…',
+  'Other Method': 'ሌላ ዘዴ',
+  'Pay cash at the counter when picking up your order.': 'ትዕዛዝዎን ከመደብር ሲረከቡ በጥሬ ገንዘብ ይክፈሉ።',
+  'Pay cash to your server at Table': 'በጠረጴዛዎ ላይ ለአስተናጋጁ በጥሬ ገንዘብ ይክፈሉ',
+  'Pay on Chapa Now': 'አሁን በቻፓ ይክፈሉ',
+  'Payment Confirmed!': 'ክፍያው ተረጋግጧል!',
+  'Payment Failed': 'ክፍያው አልተሳካም',
+  'Payment Not Completed': 'ክፍያው አልተጠናቀቀም',
+  'Payment Verified at Bank Source': 'ክፍያው በቀጥታ ከባንኩ ተረጋግጧል',
+  'Payment for Order': 'ክፍያ ለትዕዛዝ',
+  'Payment was not completed at Chapa for': 'በቻፓ ክፍያው አልተጠናቀቀም ለ፦',
+  'Please have cash ready when our courier arrives with your delivery.':
+    'መልእክተኛው ትዕዛዝዎን ይዞ ሲመጣ እባክዎ ጥሬ ገንዘብ ያዘጋጁ።',
+  'Reference:': 'ማመሳከሪያ፦',
+  'Staff will confirm cash payment upon delivery, pickup, or table service.':
+    'ሠራተኞቻችን በማድረስ፣ በመደብር ወይም በጠረጴዛ ላይ የጥሬ ገንዘብ ክፍያውን ያረጋግጣሉ።',
+  'Store': 'መደብር',
+  'Track live orders, view table reservations, manage saved delivery addresses, and reorder your favorites.':
+    'ትዕዛዞችን በቀጥታ ይከታተሉ፣ የጠረጴዛ ማስያዣዎችን ይመልከቱ፣ አድራሻዎችን ያስተዳድሩ እና የሚወዷቸውን እንደገና ይዘዙ።',
+  'Transfer Submitted — Manager Verifying Payment': 'ዝውውሩ ተልኳል — አስተዳዳሪው ክፍያውን እያረጋገጠ ነው',
+  'You returned before submitting payment for Order': 'ክፍያውን ከማስገባትዎ በፊት ተመልሰዋል ለትዕዛዝ',
+  'Your order is saved — click below to open Chapa and pay now.':
+    'ትዕዛዝዎ ተቀምጧል — ቻፓን ለመክፈት እና አሁን ለመክፈል ከታች ይጫኑ።',
+  'Your order is saved — tap "Pay Now" to open Chapa and try again.':
+    'ትዕዛዝዎ ተቀምጧል — ቻፓን ለመክፈትና እንደገና ለመሞከር «አሁን ክፈል» የሚለውን ይጫኑ።',
+  'Your payment was verified directly with the bank. The kitchen will prepare your order shortly.':
+    'ክፍያዎ በቀጥታ ከባንኩ ተረጋግጧል። ወጥ ቤታችን ትዕዛዝዎን በቅርቡ ያዘጋጃል።',
+  'Your transfer receipt was submitted and is being verified.': 'የዝውውር ደረሰኝዎ ተልኳል እና እየተረጋገጠ ነው።',
+  'no payment details were submitted. Click Pay Now to go back to Chapa and pay.':
+    'ምንም የክፍያ መረጃ አልተላከም። ወደ ቻፓ ተመልሰው ለመክፈል «አሁን ክፈል» የሚለውን ይጫኑ።',
+
+  'Account / Number': 'ሂሳብ / ቁጥር',
+  'Account Holder': 'የሂሳቡ ባለቤት',
+  'Activate': 'አግብር',
+  'Active': 'ንቁ',
+  'Active (visible on storefront during schedule window)': 'ንቁ (በተመደበው ሰዓት በመነሻ ገጽ ላይ ይታያል)',
+  'Active (visible to customers during checkout)': 'ንቁ (በክፍያ ጊዜ ለደንበኞች ይታያል)',
+  'Add Account': 'ሂሳብ ጨምር',
+  'Add Image Slide': 'የምስል ስላይድ ጨምር',
+  'Alt Description': 'ተለዋጭ መግለጫ',
+  'Amount': 'መጠን',
+  'Announcement / Ad': 'ማስታወቂያ / ማስተዋወቂያ',
+  'Approve Payment': 'ክፍያ አፅድቅ',
+  'Auto': 'ራስ-ሰር',
+  'Badge Label': 'የባጅ መለያ',
+  'Banner Image (Optional)': 'የባነር ምስል (አስገዳጅ አይደለም)',
+  'Blank = auto-apply': 'ባዶ = በራስ-ሰር ይቀነሳል',
+  'Caption': 'መግለጫ ጽሑፍ',
+  'Cash payment on': 'የጥሬ ገንዘብ ክፍያ በ',
+  'Cash · Pending Staff Approval': 'ጥሬ ገንዘብ · የሠራተኛ ማረጋገጫ በመጠባበቅ ላይ',
+  'Check your cafe bank/wallet balance for this reference before approving.':
+    'ከማፅደቅዎ በፊት ይህ ማመሳከሪያ በካፌው ባንክ/ዋሌት መግባቱን ያረጋግጡ።',
+  'Collapse': 'ሰብስብ',
+  'Collect cash at Table': 'በጠረጴዛ ላይ ጥሬ ገንዘብ ሰብስብ',
+  'Collect cash at pickup counter:': 'በመቀበያ ቆጣሪ ጥሬ ገንዘብ ሰብስብ፦',
+  'Collect cash upon delivery to customer:': 'ለደንበኛው ሲደርስ ጥሬ ገንዘብ ሰብስብ፦',
+  'Could not process that image file. Try JPG, PNG, or WEBP.':
+    'የምስል ፋይሉን ማስኬድ አልተቻለም። JPG፣ PNG ወይም WEBP ይሞክሩ።',
+  'Create Event / Discount': 'ዝግጅት / ቅናሽ ፍጠር',
+  'Customer Site': 'የደንበኞች ገጽ',
+  'Customer submitted transfer reference': 'ደንበኛው የላከው የዝውውር ማመሳከሪያ',
+  'Deactivate': 'አቦዝን',
+  'Delete Account': 'ሂሳብ ሰርዝ',
+  'Delivery Address:': 'የማድረሻ አድራሻ፦',
+  'Describe the photo...': 'ፎቶውን ይግለጹ...',
+  'Description / Ad Copy': 'መግለጫ / የማስታወቂያ ጽሑፍ',
+  'Dining & Story Gallery': 'የምግብና የታሪክ ፎቶዎች',
+  'Discount %': 'ቅናሽ %',
+  'Discount Offer': 'የቅናሽ ዕድል',
+  'Edit': 'አርትዕ',
+  'Edit Account': 'ሂሳብ አርትዕ',
+  'Edit Event / Discount': 'ዝግጅት / ቅናሽ አርትዕ',
+  'Ends At (Optional)': 'የሚያበቃበት ሰዓት (አስገዳጅ አይደለም)',
+  'Error approving payment.': 'ክፍያውን ሲያፀድቅ ስህተት አጋጥሟል።',
+  'Error rejecting payment.': 'ክፍያውን ውድቅ ሲያደርግ ስህተት አጋጥሟል።',
+  'Error saving payment account.': 'የክፍያ ሂሳቡን ሲያስቀምጥ ስህተት አጋጥሟል።',
+  'Event': 'ዝግጅት',
+  'Events, Ads & Discounts': 'ዝግጅቶች፣ ማስታወቂያዎች እና ቅናሾች',
+  'Failed to approve payment.': 'ክፍያውን ማፅደቅ አልተሳካም።',
+  'Failed to reject payment.': 'ክፍያውን ውድቅ ማድረግ አልተሳካም።',
+  'Failed to save payment account.': 'የክፍያ ሂሳቡን ማስቀመጥ አልተሳካም።',
+  'Guest': 'እንግዳ',
+  'Hero Slideshow': 'የመነሻ ገጽ ስላይድ',
+  'Homepage Images & Slideshows': 'የመነሻ ገጽ ፎቶዎችና ስላይዶች',
+  'Image URL / Path': 'የምስል URL / መንገድ',
+  'Inactive': 'የቦዘነ',
+  'Inspect Image': 'ምስሉን መርምር',
+  'Inspect PDF Document': 'ፒዲኤፍ ሰነዱን መርምር',
+  'Inspect PDF Receipt Document': 'የፒዲኤፍ ደረሰኝ ሰነዱን መርምር',
+  'Inspect Receipt Screenshot': 'የደረሰኝ ስክሪንሾቱን መርምር',
+  'Language & Theme': 'ቋንቋ እና ገጽታ',
+  'Live Now': 'አሁን ቀጥታ',
+  'Manage designated account and phone numbers where customers transfer funds (Telebirr, CBE, Awash, E-Birr). Customers submit their transaction code for manager approval.':
+    'ደንበኞች ገንዘብ የሚልኩባቸውን የባንክ ሂሳቦችና ስልክ ቁጥሮች (ቴሌብር፣ ሲቢኢ፣ አዋሽ፣ ኢ-ብር) ያስተዳድሩ። ደንበኞች የግብይት ኮዳቸውን ለአስተዳዳሪ ማረጋገጫ ያስገባሉ።',
+  'Manager Portal': 'የአስተዳዳሪ መግቢያ',
+  'Min Order (ETB)': 'ዝቅተኛ ትዕዛዝ (ብር)',
+  'More': 'ተጨማሪ',
+  'More Management Tools': 'ተጨማሪ የአስተዳደር መሣሪያዎች',
+  'New incoming order. Accept to notify kitchen or reject if unavailable.':
+    'አዲስ ትዕዛዝ ገብቷል። ለወጥ ቤት ለማሳወቅ ይቀበሉ ወይም ካልተገኘ ይሰርዙ።',
+  'No events or discount offers created yet. Click above to launch a holiday promo, happy hour, or announcement banner.':
+    'እስካሁን ምንም ዝግጅት ወይም ቅናሽ አልተፈጠረም። የበዓል ቅናሽ ወይም ማስታወቂያ ለመፍጠር ከላይ ይጫኑ።',
+  'No payment accounts configured yet. Click above to add Telebirr, CBE, Awash, or E-Birr accounts.':
+    'እስካሁን ምንም የክፍያ ሂሳብ አልተዋቀረም። ቴሌብር፣ ሲቢኢ፣ አዋሽ ወይም ኢ-ብር ሂሳቦችን ለመጨመር ከላይ ይጫኑ።',
+  'No revenue recorded for this period yet.': 'ለዚህ ጊዜ እስካሁን የተመዘገበ ገቢ የለም።',
+  'Optional caption shown on slide...': 'በስላይዱ ላይ የሚታይ አማራጭ መግለጫ...',
+  'Order accepted. Start preparation when kitchen is ready.':
+    'ትዕዛዙ ተቀባይነት አግኝቷል። ወጥ ቤቱ ዝግጁ ሲሆን ዝግጅት ይጀምሩ።',
+  'Order is closed and completed.': 'ትዕዛዙ ተጠናቋል እና ተዘግቷል።',
+  'Order is currently in preparation. Mark ready when completed.':
+    'ትዕዛዙ በመዘጋጀት ላይ ነው። ሲያልቅ ዝግጁ መሆኑን ያመልክቱ።',
+  'Order is out for delivery. Mark delivered once received by customer.':
+    'ትዕዛዙ ለማድረስ ወጥቷል። ለደንበኛው ሲደርስ መድረሱን ያመልክቱ።',
+  'Order is ready for pickup or handover to courier.':
+    'ትዕዛዙ ለመረከብ ወይም ለመልእክተኛ ለመስጠት ዝግጁ ነው።',
+  'Orders': 'ትዕዛዞች',
+  'Other Bank / Wallet': 'ሌላ ባንክ / ዋሌት',
+  'Pause': 'አቁም',
+  'Paused': 'ታግዷል',
+  'Payment account added!': 'የክፍያ ሂሳብ ተጨምሯል!',
+  'Payment account updated!': 'የክፍያ ሂሳብ ተሻሽሏል!',
+  'Payment approved and order sent to kitchen!': 'ክፍያው ፀድቋል እና ትዕዛዙ ወደ ወጥ ቤት ተልኳል!',
+  'Payment verified at bank source. You can approve or verify again anytime.':
+    'ክፍያው በቀጥታ ከባንኩ ተረጋግጧል። በማንኛውም ጊዜ ማፅደቅ ወይም እንደገና ማረጋገጥ ይችላሉ።',
+  'Promo Code': 'የቅናሽ ኮድ',
+  'Publish special events, cafe announcements, or percentage discounts (auto-applied or via promo code) as events happen.':
+    'ልዩ ዝግጅቶችን፣ የካፌ ማስታወቂያዎችን ወይም የመቶኛ ቅናሾችን (በራስ-ሰር ወይም በቅናሽ ኮድ የሚሰሩ) ያትሙ።',
+  'Receipt Document:': 'የደረሰኝ ሰነድ፦',
+  'Reset Defaults': 'ወደ መነሻ መልስ',
+  'Save': 'አስቀምጥ',
+  'Save Homepage Images': 'የመነሻ ገጽ ፎቶዎችን አስቀምጥ',
+  'Scheduled / Ended': 'የታቀደ / ያለቀ',
+  'Sender Phone:': 'የላኪ ስልክ፦',
+  'Sign In to Manager Portal': 'ወደ አስተዳዳሪ መግቢያ ይግቡ',
+  'Sign in with your manager or admin credentials to access this dashboard.':
+    'ይህን ዳሽቦርድ ለመጠቀም በአስተዳዳሪ መለያዎ ይግቡ።',
+  'Slide': 'ስላይድ',
+  'Starts At (Optional)': 'የሚጀምርበት ሰዓት (አስገዳጅ አይደለም)',
+  'T-': 'ጠ-',
+  'Tables': 'ጠረጴዛዎች',
+  'Title': 'ርዕስ',
+  'Transaction Ref:': 'የግብይት ማመሳከሪያ፦',
+  'Type': 'ዓይነት',
+  'Upload Photo': 'ፎቶ ጫን',
+  'Upload or update the photographs displayed in the Home Hero and Cafe Story slideshows.':
+    'በመነሻ ገጽ እና በካፌው ታሪክ ስላይዶች ላይ የሚታዩ ፎቶዎችን ይጫኑ ወይም ያዘምኑ።',
+  'Uploaded banner saved (paste URL to replace)': 'የተጫነው ባነር ተቀምጧል (ለመቀየር URL ይለጥፉ)',
+  'Uploaded photo saved (paste URL to replace)': 'የተጫነው ፎቶ ተቀምጧል (ለመቀየር URL ይለጥፉ)',
+  'Verification': 'ማረጋገጫ',
+  'Verification Required': 'ማረጋገጫ ያስፈልጋል',
+  'View Customer Receipt': 'የደንበኛ ደረሰኝ እይ',
+  'and approve below.': 'እና ከታች ያፅድቁ።',
+  'collect': 'ሰብስብ',
+  'last 30 days': 'ባለፉት 30 ቀናት',
+
+  'Full Name is strictly required.': 'ሙሉ ስም ማስገባት ግዴታ ነው።',
+  'Optional: If provided, your receipt and payment confirmation will be sent here.':
+    'አስገዳጅ አይደለም፦ ካስገቡ ደረሰኝዎና የክፍያ ማረጋገጫዎ ወደዚህ ይላካል።',
+
+  'Create an account with your phone number to save your details for next time.':
+    'መረጃዎን ለቀጣይ ለማስቀመጥ በስልክ ቁጥርዎ መለያ ይፍጠሩ።',
+  'Please review your order details and try again.': 'እባክዎ የትዕዛዝ ዝርዝርዎን አረጋግጠው እንደገና ይሞክሩ።',
+  'Sign in to automatically load your saved details and addresses.':
+    'የተቀመጡ መረጃዎችዎን እና አድራሻዎችዎን በራስ-ሰር ለማምጣት ይግቡ።',
+  'Use': 'ተጠቀም',
+  'e.g. Abebe': 'ምሳሌ አበበ',
+
+  'A successful payment has already been recorded for this order. You do not need to pay again.':
+    'ለዚህ ትዕዛዝ የተሳካ ክፍያ ቀድሞውኑ ተመዝግቧል። በድጋሚ መክፈል አያስፈልግም።',
+  'Cafe staff will verify and approve your payment upon receipt before final completion.':
+    'የካፌው ሠራተኞች ደረሰኙን አረጋግጠው ክፍያዎን ከማጠናቀቁ በፊት ያፀድቃሉ።',
+  'Chapa Official Hosted Payment': 'የቻፓ ኦፊሴላዊ የክፍያ ገጽ',
+  'Choose Payment Method': 'የክፍያ ዘዴ ይምረጡ',
+  "Clicking the button below redirects you to Chapa's secure checkout page where you can pay using Debit/Credit cards or bank cards with automated online confirmation.":
+    'ከታች ያለውን ቁልፍ ሲጫኑ በዴቢት/ክሬዲት ካርድ ወይም በባንክ ካርድ በራስ-ሰር ማረጋገጫ ወደሚከፍሉበት ደህንነቱ የተጠበቀ የቻፓ ገጽ ይወስድዎታል።',
+  'Loading payment methods...': 'የክፍያ ዘዴዎችን በመጫን ላይ...',
+  'Payment Under Verification': 'ክፍያው በማረጋገጥ ላይ ነው',
+  'Payment confirmed! Thank you for your order.': 'ክፍያው ተረጋግጧል! ስለ ትዕዛዝዎ እናመሰግናለን።',
+  'Please enter the transaction reference / receipt link OR upload a receipt file.':
+    'እባክዎ የግብይት ማመሳከሪያ ቁጥር / የደረሰኝ ሊንክ ያስገቡ ወይም የደረሰኝ ፋይል ይጫኑ።',
+  'Processing error.': 'የማስኬድ ስህተት አጋጥሟል።',
+  'This order has already been paid for. You do not need to pay again.':
+    'ይህ ትዕዛዝ ቀድሞውኑ ተከፍሏል። በድጋሚ መክፈል አያስፈልግም።',
+  'Transfer': 'ዝውውር',
+  'Transfer reference submitted! Manager will verify the account and approve your order.':
+    'የዝውውር ማመሳከሪያ ተልኳል! አስተዳዳሪው ሂሳቡን አረጋግጦ ትዕዛዝዎን ያፀድቃል።',
+  'You returned from Chapa without completing payment. Click below to go back to Chapa and pay.':
+    'ክፍያውን ሳያጠናቅቁ ከቻፓ ተመልሰዋል። ወደ ቻፓ ተመልሰው ለመክፈል ከታች ይጫኑ።',
+  'Your previous Chapa checkout was not completed. Click below to go back to Chapa or choose another method.':
+    'ቀዳሚው የቻፓ ክፍያዎ አልተጠናቀቀም። ወደ ቻፓ ለመመለስ ከታች ይጫኑ ወይም ሌላ ዘዴ ይምረጡ።',
+  'app, then upload your transaction receipt slip below.': 'መተግበሪያ፣ ከዚያም የግብይት ደረሰኝዎን ከታች ይጫኑ።',
+  'via your': 'በእርስዎ',
+
+  'Verifying...': 'በማረጋገጥ ላይ...',
+
+  'Decrease text size': 'የጽሑፍ መጠን ቀንስ',
+  'Increase text size': 'የጽሑፍ መጠን ጨምር',
+  'My Account': 'መለያዬ',
+  'Text size slider': 'የጽሑፍ መጠን መቆጣጠሪያ',
+
+  '"Hand-roasted in small 5kg batches every dawn in our micro-roastery. We listen closely for the second crack to preserve pure terroir nuance."':
+    '«በማለዳ በትንሽ 5 ኪሎ ግራም መጠን በእጅ ይቆላል። የቡናውን ትክክለኛ ጣዕምና መዓዛ ለመጠበቅ በጥንቃቄ እናዘጋጀዋለን።»',
 };
 
 export const categoryTranslations: Record<string, string> = {
