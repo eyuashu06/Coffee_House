@@ -33,13 +33,69 @@ class AuthAndProfileAPITests(TestCase):
             role='CUSTOMER'
         )
 
-    def test_register_success(self):
+    def test_register_requires_otp_verification_before_signin(self):
         res = self.client.post('/api/v1/auth/register/', self.user_data)
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
-        self.assertIn('user', res.data)
-        self.assertEqual(res.data['user']['username'], 'testcustomer')
-        self.assertIn('access_token', res.cookies)
-        self.assertIn('refresh_token', res.cookies)
+        self.assertTrue(res.data.get('otp_required'))
+        self.assertNotIn('access_token', res.cookies)
+        self.assertNotIn('refresh_token', res.cookies)
+        self.assertFalse(User.objects.filter(email=TEST_EMAIL).exists())
+
+        otp_code = res.data.get('debug_otp')
+        self.assertTrue(otp_code and len(otp_code) == 6 and otp_code.isdigit())
+
+        # Unverified user cannot log in yet
+        pre_login = self.client.post('/api/v1/auth/login/', {
+            'email': TEST_EMAIL,
+            'password': 'Password123!',
+        })
+        self.assertEqual(pre_login.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Wrong OTP fails
+        bad_verify = self.client.post('/api/v1/auth/register/verify/', {
+            'phone': '+251911223344',
+            'email': TEST_EMAIL,
+            'otp_code': '000000',
+        })
+        self.assertEqual(bad_verify.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(User.objects.filter(email=TEST_EMAIL).exists())
+
+        # Resend within 30s is rate-limited
+        resend_fast = self.client.post('/api/v1/auth/register/resend-otp/', {
+            'phone': '+251911223344',
+            'email': TEST_EMAIL,
+        })
+        self.assertEqual(resend_fast.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+        # Valid 6-digit OTP creates user, signs them in, and allows email & phone login
+        verify_res = self.client.post('/api/v1/auth/register/verify/', {
+            'phone': '+251911223344',
+            'email': TEST_EMAIL,
+            'otp_code': otp_code,
+        })
+        self.assertEqual(verify_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(verify_res.data['user']['username'], 'testcustomer')
+        self.assertEqual(verify_res.data['user']['email'], TEST_EMAIL)
+        self.assertEqual(verify_res.data['user']['phone'], '+251911223344')
+        self.assertIn('access_token', verify_res.cookies)
+        self.assertIn('refresh_token', verify_res.cookies)
+
+        # Verified user can sign in with email + password
+        email_login = self.client.post('/api/v1/auth/login/', {
+            'email': TEST_EMAIL,
+            'password': 'Password123!',
+        })
+        self.assertEqual(email_login.status_code, status.HTTP_200_OK)
+
+        # Verified user can also sign in with phone OTP and keeps the same account
+        otp_send = self.client.post('/api/v1/auth/phone-otp/send/', {'phone': '+251911223344'})
+        self.assertEqual(otp_send.status_code, status.HTTP_200_OK)
+        phone_verify = self.client.post('/api/v1/auth/phone-otp/verify/', {
+            'phone': '+251911223344',
+            'otp_code': otp_send.data['debug_otp'],
+        })
+        self.assertEqual(phone_verify.status_code, status.HTTP_200_OK)
+        self.assertEqual(phone_verify.data['user']['email'], TEST_EMAIL)
 
     def test_register_invalid_ethiopian_phone(self):
         invalid_data = self.user_data.copy()
@@ -72,25 +128,43 @@ class AuthAndProfileAPITests(TestCase):
         res_ok = self.client.post('/api/v1/auth/register/', matched)
         self.assertEqual(res_ok.status_code, status.HTTP_201_CREATED)
 
-    def test_register_requires_phone_and_allows_optional_unique_email(self):
+    def test_register_requires_phone_and_email(self):
         missing_phone = self.user_data.copy()
         missing_phone.pop('phone')
         res = self.client.post('/api/v1/auth/register/', missing_phone)
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('phone', res.data)
 
-        phone_only = {
+        missing_email = {
             'full_name': 'Phone Only Customer',
             'phone': '0911887766',
             'password': 'Password123!',
             'confirm_password': 'Password123!',
         }
-        res_ok = self.client.post('/api/v1/auth/register/', phone_only)
+        res_missing_email = self.client.post('/api/v1/auth/register/', missing_email)
+        self.assertEqual(res_missing_email.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', res_missing_email.data)
+
+        with_email = {
+            'full_name': 'Email Phone Customer',
+            'phone': '0911887766',
+            'email': TEST_EMAIL_ALT,
+            'password': 'Password123!',
+            'confirm_password': 'Password123!',
+        }
+        res_ok = self.client.post('/api/v1/auth/register/', with_email)
         self.assertEqual(res_ok.status_code, status.HTTP_201_CREATED)
+        verify_ok = self.client.post('/api/v1/auth/register/verify/', {
+            'phone': '+251911887766',
+            'email': TEST_EMAIL_ALT,
+            'otp_code': res_ok.data['debug_otp'],
+        })
+        self.assertEqual(verify_ok.status_code, status.HTTP_201_CREATED)
 
         dup_phone = {
             'full_name': 'Duplicate Phone',
             'phone': '+251911887766',
+            'email': 'anotheruser@coffeereceipts.com',
             'password': 'Password123!',
             'confirm_password': 'Password123!',
         }
@@ -98,9 +172,30 @@ class AuthAndProfileAPITests(TestCase):
         self.assertEqual(res_dup.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('phone', res_dup.data)
 
-    def test_login_with_username_success(self):
+    def test_login_requires_registered_email_and_rejects_username_or_phone(self):
+        res_username = self.client.post('/api/v1/auth/login/', {
+            'email': 'existinguser',
+            'password': 'Password123!'
+        })
+        self.assertEqual(res_username.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', res_username.data)
+
+        res_phone = self.client.post('/api/v1/auth/login/', {
+            'email': '0911000000',
+            'password': 'Password123!'
+        })
+        self.assertEqual(res_phone.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', res_phone.data)
+
+        res_unregistered = self.client.post('/api/v1/auth/login/', {
+            'email': 'never_signed_up@coffeereceipts.com',
+            'password': 'Password123!'
+        })
+        self.assertEqual(res_unregistered.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_login_with_email_success(self):
         login_data = {
-            'username_or_email': 'existinguser',
+            'email': EXISTING_EMAIL,
             'password': 'Password123!'
         }
         res = self.client.post('/api/v1/auth/login/', login_data)
@@ -109,18 +204,9 @@ class AuthAndProfileAPITests(TestCase):
         self.assertIn('refresh_token', res.cookies)
         self.assertEqual(res.data['user']['username'], 'existinguser')
 
-    def test_login_with_email_success(self):
-        login_data = {
-            'username_or_email': EXISTING_EMAIL,
-            'password': 'Password123!'
-        }
-        res = self.client.post('/api/v1/auth/login/', login_data)
-        self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertIn('access_token', res.cookies)
-
     def test_login_invalid_credentials(self):
         login_data = {
-            'username_or_email': 'existinguser',
+            'email': EXISTING_EMAIL,
             'password': 'WrongPassword'
         }
         res = self.client.post('/api/v1/auth/login/', login_data)
@@ -128,7 +214,7 @@ class AuthAndProfileAPITests(TestCase):
         self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_login_missing_fields_is_bad_request(self):
-        res = self.client.post('/api/v1/auth/login/', {'username_or_email': 'existinguser'})
+        res = self.client.post('/api/v1/auth/login/', {'email': EXISTING_EMAIL})
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_register_rejects_undeliverable_email_domain(self):
@@ -142,7 +228,7 @@ class AuthAndProfileAPITests(TestCase):
     def test_user_profile_get_and_patch_via_cookie(self):
         # First login to obtain cookies
         login_res = self.client.post('/api/v1/auth/login/', {
-            'username_or_email': 'existinguser',
+            'email': EXISTING_EMAIL,
             'password': 'Password123!'
         })
         # Set cookies on client
@@ -159,7 +245,7 @@ class AuthAndProfileAPITests(TestCase):
 
     def test_token_refresh_via_cookie(self):
         login_res = self.client.post('/api/v1/auth/login/', {
-            'username_or_email': 'existinguser',
+            'email': EXISTING_EMAIL,
             'password': 'Password123!'
         })
         self.client.cookies['refresh_token'] = login_res.cookies['refresh_token'].value
@@ -170,7 +256,7 @@ class AuthAndProfileAPITests(TestCase):
 
     def test_logout_clears_cookies(self):
         login_res = self.client.post('/api/v1/auth/login/', {
-            'username_or_email': 'existinguser',
+            'email': EXISTING_EMAIL,
             'password': 'Password123!'
         })
         self.client.cookies['access_token'] = login_res.cookies['access_token'].value
@@ -183,7 +269,7 @@ class AuthAndProfileAPITests(TestCase):
 
     def test_address_crud(self):
         login_res = self.client.post('/api/v1/auth/login/', {
-            'username_or_email': 'existinguser',
+            'email': EXISTING_EMAIL,
             'password': 'Password123!'
         })
         self.client.cookies['access_token'] = login_res.cookies['access_token'].value
@@ -244,7 +330,7 @@ class AuthAndProfileAPITests(TestCase):
 
         # Login with new password
         login_res = self.client.post('/api/v1/auth/login/', {
-            'username_or_email': 'existinguser',
+            'email': EXISTING_EMAIL,
             'password': 'NewPassword123!'
         })
         self.assertEqual(login_res.status_code, status.HTTP_200_OK)
@@ -417,7 +503,7 @@ class AuthCookieSecureFlagTests(TestCase):
 
     def _login(self):
         res = self.client.post('/api/v1/auth/login/', {
-            'username_or_email': 'cookiecustomer', 'password': 'Password123!',
+            'email': 'cookiecustomer@coffeereceipts.com', 'password': 'Password123!',
         })
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         return res

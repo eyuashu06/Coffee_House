@@ -2,6 +2,8 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
     RegisterView,
+    RegisterVerifyOTPView,
+    RegisterResendOTPView,
     LoginView,
     LogoutView,
     CookieTokenRefreshView,
@@ -33,6 +35,10 @@ urlpatterns = [
     path('auth/phone-login', PhoneLoginView.as_view(), name='auth-phone-login-noslash'),
     path('auth/register/', RegisterView.as_view(), name='auth-register'),
     path('auth/register', RegisterView.as_view(), name='auth-register-noslash'),
+    path('auth/register/verify/', RegisterVerifyOTPView.as_view(), name='auth-register-verify'),
+    path('auth/register/verify', RegisterVerifyOTPView.as_view(), name='auth-register-verify-noslash'),
+    path('auth/register/resend-otp/', RegisterResendOTPView.as_view(), name='auth-register-resend-otp'),
+    path('auth/register/resend-otp', RegisterResendOTPView.as_view(), name='auth-register-resend-otp-noslash'),
     path('auth/login/', LoginView.as_view(), name='auth-login'),
     path('auth/login', LoginView.as_view(), name='auth-login-noslash'),
     path('auth/logout/', LogoutView.as_view(), name='auth-logout'),

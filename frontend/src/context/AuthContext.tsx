@@ -28,7 +28,7 @@ interface AuthContextType {
    * UI must offer a retry instead of bouncing the user to the sign-in form.
    */
   authError: string | null;
-  login: (usernameOrEmail: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
   phoneLogin: (phone: string, name?: string, otpCode?: string) => Promise<User>;
   sendPhoneOTP: (phone: string, name?: string) => Promise<{ success: boolean; message: string; debug_otp?: string; sms_note?: string }>;
   verifyPhoneOTP: (phone: string, otpCode: string, name?: string) => Promise<User>;
@@ -36,14 +36,16 @@ interface AuthContextType {
   reportUnauthorized: () => void;
   register: (data: {
     username?: string;
-    email?: string;
+    email: string;
     phone?: string;
     password: string;
     confirm_password?: string;
     full_name?: string;
     first_name?: string;
     last_name?: string;
-  }) => Promise<void>;
+  }) => Promise<{ otp_required?: boolean; phone?: string; email?: string; message?: string; debug_otp?: string; sms_note?: string }>;
+  verifyRegisterOTP: (data: { phone: string; email: string; otp_code: string }) => Promise<User>;
+  resendRegisterOTP: (data: { phone: string; email: string }) => Promise<{ message?: string; debug_otp?: string; sms_note?: string }>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
 }
@@ -187,12 +189,12 @@ function formatAuthError(data: any, fallback: string): string {
   return fallback;
 }
 
-  const login = async (usernameOrEmail: string, password: string) => {
+  const login = async (email: string, password: string) => {
     const res = await fetch('/api/v1/auth/login/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ username_or_email: usernameOrEmail, password }),
+      body: JSON.stringify({ email, password }),
     });
 
     const data = await parseResponseData(res);
@@ -258,7 +260,7 @@ function formatAuthError(data: any, fallback: string): string {
 
   const register = async (reqData: {
     username?: string;
-    email?: string;
+    email: string;
     phone?: string;
     password: string;
     confirm_password?: string;
@@ -278,7 +280,46 @@ function formatAuthError(data: any, fallback: string): string {
       throw new Error(formatAuthError(data, 'Registration failed. Please check your details.'));
     }
 
+    if (data.user && !data.otp_required) {
+      setSessionExpired(false);
+      setAuthError(null);
+      setUser(data.user);
+    }
+    return data;
+  };
+
+  const verifyRegisterOTP = async (reqData: { phone: string; email: string; otp_code: string }): Promise<User> => {
+    const res = await fetch('/api/v1/auth/register/verify/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(reqData),
+    });
+
+    const data = await parseResponseData(res);
+    if (!res.ok) {
+      throw new Error(formatAuthError(data, 'Verification failed. Please check the 6-digit code and try again.'));
+    }
+
+    setSessionExpired(false);
+    setAuthError(null);
     setUser(data.user);
+    return data.user;
+  };
+
+  const resendRegisterOTP = async (reqData: { phone: string; email: string }) => {
+    const res = await fetch('/api/v1/auth/register/resend-otp/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(reqData),
+    });
+
+    const data = await parseResponseData(res);
+    if (!res.ok) {
+      throw new Error(formatAuthError(data, 'Failed to resend verification code.'));
+    }
+    return data;
   };
 
   const logout = async () => {
@@ -316,6 +357,8 @@ function formatAuthError(data: any, fallback: string): string {
         sendPhoneOTP,
         verifyPhoneOTP,
         register,
+        verifyRegisterOTP,
+        resendRegisterOTP,
         logout,
         checkAuth,
       }}

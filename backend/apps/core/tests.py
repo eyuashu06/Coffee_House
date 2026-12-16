@@ -65,7 +65,7 @@ class LoginThrottleTests(ThrottleTestCase):
 
     def _attempt(self):
         return self.client.post('/api/v1/auth/login/', {
-            'username_or_email': 'guessme', 'password': 'not-the-password',
+            'email': 'guessme@example.org', 'password': 'not-the-password',
         }, format='json')
 
     def test_repeated_failures_are_eventually_refused(self):
@@ -81,7 +81,7 @@ class LoginThrottleTests(ThrottleTestCase):
         # address: one attacker must not lock out everyone behind the same NAT.
         other = APIClient()
         res = other.post('/api/v1/auth/login/', {
-            'username_or_email': 'guessme', 'password': 'not-the-password',
+            'email': 'guessme@example.org', 'password': 'not-the-password',
         }, format='json', REMOTE_ADDR='203.0.113.7')
         self.assertNotEqual(res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 

@@ -121,3 +121,27 @@ class PhoneOTP(models.Model):
 
     def __str__(self):
         return f"PhoneOTP for {self.phone}: {self.otp_code} (Verified: {self.is_verified})"
+
+
+class SignupOTP(models.Model):
+    phone = models.CharField(max_length=20, db_index=True)
+    email = models.EmailField(db_index=True)
+    username = models.CharField(max_length=150)
+    first_name = models.CharField(max_length=150, blank=True, default='')
+    last_name = models.CharField(max_length=150, blank=True, default='')
+    password_hash = models.CharField(max_length=255)
+    otp_code = models.CharField(max_length=6, db_index=True)
+    is_verified = models.BooleanField(default=False)
+    attempts = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def is_valid(self):
+        from django.utils import timezone
+        return not self.is_verified and timezone.now() < self.expires_at and self.attempts < 5
+
+    def __str__(self):
+        return f"SignupOTP for {self.email} / {self.phone}: {self.otp_code} (Verified: {self.is_verified})"

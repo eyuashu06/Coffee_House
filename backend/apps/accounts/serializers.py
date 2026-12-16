@@ -1,4 +1,6 @@
 from rest_framework import serializers
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from django.contrib.auth import get_user_model, authenticate
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.utils.http import urlsafe_base64_decode
@@ -35,7 +37,7 @@ class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=6)
     confirm_password = serializers.CharField(write_only=True, required=False, allow_blank=True)
     phone = serializers.CharField(required=True, allow_blank=False)
-    email = serializers.EmailField(required=False, allow_blank=True)
+    email = serializers.EmailField(required=True, allow_blank=False)
     full_name = serializers.CharField(required=False, allow_blank=True, write_only=True)
     first_name = serializers.CharField(required=False, allow_blank=True)
     last_name = serializers.CharField(required=False, allow_blank=True)
@@ -47,7 +49,7 @@ class RegisterSerializer(serializers.ModelSerializer):
     def validate_email(self, value):
         value = (value or '').strip()
         if not value:
-            return ''
+            raise serializers.ValidationError('Email address is required.')
         # Must be an address the customer really owns — we send receipts there and
         # the payment gateway rejects non-deliverable domains.
         validate_deliverable_email(value)
@@ -129,37 +131,31 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 
 class LoginSerializer(serializers.Serializer):
-    username_or_email = serializers.CharField()
-    password = serializers.CharField(write_only=True)
+    email = serializers.CharField(required=False, allow_blank=True)
+    username_or_email = serializers.CharField(required=False, allow_blank=True)
+    password = serializers.CharField(write_only=True, required=False, allow_blank=True)
 
     def validate(self, data):
-        username_or_email = data.get('username_or_email', '').strip()
+        raw_email = (data.get('email') or data.get('username_or_email') or '').strip()
         password = data.get('password', '')
 
-        if not username_or_email or not password:
-            raise serializers.ValidationError('Both username/email and password are required.')
+        if not raw_email:
+            raise serializers.ValidationError({'email': 'Email address is required.'})
+        if not password:
+            raise serializers.ValidationError({'password': 'Password is required.'})
 
-        found_user = None
-        if '@' in username_or_email:
-            found_user = User.objects.filter(email__iexact=username_or_email).first()
-            if not found_user:
-                raise serializers.ValidationError(
-                    f"No account is registered with '{username_or_email}'. "
-                    'Check the address, or sign up to create an account.'
-                )
-        else:
-            # Case-insensitive lookup so 'Admin' matches 'admin' and 'eyu' matches 'Eyu'
-            found_user = User.objects.filter(username__iexact=username_or_email).first()
-            if not found_user:
-                norm_phone = normalize_ethiopian_phone(username_or_email)
-                if norm_phone:
-                    found_user = User.objects.filter(phone=norm_phone).first()
+        try:
+            validate_email(raw_email)
+        except DjangoValidationError:
+            raise serializers.ValidationError({
+                'email': 'Please sign in using a valid registered email address.'
+            })
 
-            if not found_user:
-                raise serializers.ValidationError(
-                    f"No account found with username or email '{username_or_email}'. "
-                    'Please check the spelling or sign up.'
-                )
+        found_user = User.objects.filter(email__iexact=raw_email).first()
+        if not found_user:
+            raise serializers.ValidationError(
+                f"No account is registered with '{raw_email}'. Please sign up with this email first."
+            )
 
         # Authenticate using the exact canonical username stored in the database
         user = authenticate(username=found_user.username, password=password)

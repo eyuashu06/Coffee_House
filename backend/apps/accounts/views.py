@@ -1,19 +1,27 @@
+import datetime
 import logging
+import re
+import secrets
 from rest_framework import status, viewsets, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError, InvalidToken
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.utils.encoding import force_bytes, force_str
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives, send_mail
 from django.conf import settings
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 
-from .models import Address
+from .models import Address, PhoneOTP, SignupOTP, normalize_ethiopian_phone
+from .services import send_otp_sms, get_or_create_customer_by_phone
 from .serializers import (
     UserSerializer,
     RegisterSerializer,
@@ -76,6 +84,61 @@ def clear_auth_cookies(response):
     response.delete_cookie('refresh_token', path='/')
     return response
 
+def _send_signup_otp_email(email, display_name, otp_code):
+    """Best-effort email dispatch for 6-digit signup verification OTP."""
+    backend = getattr(settings, 'EMAIL_BACKEND', '')
+    can_deliver_externally = backend.endswith('smtp.EmailBackend') or backend.endswith('locmem.EmailBackend')
+    if not can_deliver_externally:
+        return False
+
+    try:
+        from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@artisanalreserve.com')
+        subject = "Your Coffee House Sign-Up Verification Code"
+        plain_message = (
+            f"Hello {display_name},\n\n"
+            f"Your 6-digit verification code to complete your Coffee House sign up is:\n\n"
+            f"    {otp_code}\n\n"
+            f"This code expires in 10 minutes.\n\n"
+            f"Coffee House Team"
+        )
+        msg = EmailMultiAlternatives(subject, plain_message, from_email, [email])
+        return bool(msg.send(fail_silently=False))
+    except Exception as exc:
+        logger.warning('Signup OTP email dispatch failed for %s: %s', email, exc)
+        return False
+
+
+def _dispatch_signup_otp(signup_otp, otp_code):
+    """Send signup 6-digit OTP via SMS and email and return response payload."""
+    sms_sent, sms_details = send_otp_sms(signup_otp.phone, otp_code)
+    display_name = signup_otp.first_name or signup_otp.username or 'Customer'
+    email_sent = _send_signup_otp_email(signup_otp.email, display_name, otp_code)
+
+    payload = {
+        'otp_required': True,
+        'message': 'A 6-digit verification code has been sent to your phone and email. Enter it to complete sign up.',
+        'phone': signup_otp.phone,
+        'email': signup_otp.email,
+        'expires_in_seconds': 600,
+        'sms_dispatched': sms_sent,
+        'email_dispatched': email_sent,
+    }
+
+    is_debug = getattr(settings, 'DEBUG', False) or getattr(settings, 'TESTING', False)
+    if is_debug or (not sms_sent and not email_sent):
+        payload['debug_otp'] = otp_code
+        if not sms_sent and not email_sent:
+            logger.warning(
+                'Signup OTP delivery fallback triggered for %s (sms_details=%s)',
+                signup_otp.phone,
+                sms_details,
+            )
+            payload['sms_note'] = (
+                'OTP delivery is temporarily unavailable. Use the verification code shown above.'
+            )
+    return payload
+
+
 @method_decorator(csrf_exempt, name='dispatch')
 class RegisterView(APIView):
     authentication_classes = []
@@ -85,16 +148,175 @@ class RegisterView(APIView):
 
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
-        if serializer.is_valid():
-            user = serializer.save()
-            refresh, access = issue_tokens_for_user(user)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-            res = Response({
-                'user': UserSerializer(user).data,
-                'message': 'Account created successfully.'
-            }, status=status.HTTP_201_CREATED)
-            return set_auth_cookies(res, refresh, access)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        v = serializer.validated_data
+        phone = v['phone']
+        email = v['email']
+        now = timezone.now()
+
+        # Invalidate previous unverified signup OTPs for this phone or email.
+        SignupOTP.objects.filter(
+            Q(phone=phone) | Q(email__iexact=email),
+            is_verified=False,
+        ).update(expires_at=now)
+
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        signup_otp = SignupOTP.objects.create(
+            phone=phone,
+            email=email,
+            username=v['username'],
+            first_name=v.get('first_name', ''),
+            last_name=v.get('last_name', ''),
+            password_hash=make_password(v['password']),
+            otp_code=otp_code,
+            expires_at=now + datetime.timedelta(minutes=10),
+        )
+
+        payload = _dispatch_signup_otp(signup_otp, otp_code)
+        return Response(payload, status=status.HTTP_201_CREATED)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class RegisterVerifyOTPView(APIView):
+    """Verify the 6-digit signup OTP, create the active user, and sign them in."""
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedThrottle]
+    throttle_scope = 'auth_login'
+
+    def post(self, request):
+        raw_phone = (request.data.get('phone') or request.data.get('phone_number') or '').strip()
+        email = (request.data.get('email') or '').strip().lower()
+        otp_code = (request.data.get('otp_code') or request.data.get('code') or '').strip()
+
+        if not otp_code:
+            return Response({'error': 'Verification code is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not raw_phone and not email:
+            return Response({'error': 'Phone number or email is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        norm_phone = normalize_ethiopian_phone(raw_phone) if raw_phone else ''
+        qs = SignupOTP.objects.filter(is_verified=False)
+        if email:
+            qs = qs.filter(email__iexact=email)
+        if norm_phone:
+            qs = qs.filter(phone=norm_phone)
+        otp_entry = qs.order_by('-created_at').first()
+
+        if not otp_entry or not otp_entry.is_valid():
+            return Response(
+                {'error': 'Invalid or expired verification code. Please request a new code.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if otp_entry.otp_code != otp_code:
+            otp_entry.attempts += 1
+            otp_entry.save(update_fields=['attempts'])
+            return Response(
+                {'error': 'Incorrect verification code. Please check your code and try again.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            if User.objects.filter(email__iexact=otp_entry.email).exists():
+                return Response(
+                    {'error': 'A user with this email address already exists.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if User.objects.filter(phone=otp_entry.phone).exists():
+                return Response(
+                    {'error': 'A user with this phone number already exists.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            base_username = otp_entry.username or 'customer'
+            candidate = base_username
+            idx = 1
+            while User.objects.filter(username__iexact=candidate).exists():
+                candidate = f"{base_username}{idx}"
+                idx += 1
+
+            user = User(
+                username=candidate,
+                email=otp_entry.email,
+                phone=otp_entry.phone,
+                first_name=otp_entry.first_name,
+                last_name=otp_entry.last_name,
+                role='CUSTOMER',
+                is_active=True,
+            )
+            user.password = otp_entry.password_hash
+            user.save()
+
+            otp_entry.is_verified = True
+            otp_entry.save(update_fields=['is_verified'])
+
+        refresh, access = issue_tokens_for_user(user)
+        res = Response({
+            'success': True,
+            'user': UserSerializer(user).data,
+            'message': 'Account verified and signed in successfully.',
+        }, status=status.HTTP_201_CREATED)
+        return set_auth_cookies(res, refresh, access)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class RegisterResendOTPView(APIView):
+    """Resend a fresh 6-digit OTP for an unverified pending registration."""
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedThrottle]
+    throttle_scope = 'auth_register'
+
+    def post(self, request):
+        raw_phone = (request.data.get('phone') or request.data.get('phone_number') or '').strip()
+        email = (request.data.get('email') or '').strip().lower()
+        if not raw_phone and not email:
+            return Response({'error': 'Phone number or email is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        norm_phone = normalize_ethiopian_phone(raw_phone) if raw_phone else ''
+        qs = SignupOTP.objects.filter(is_verified=False)
+        if email:
+            qs = qs.filter(email__iexact=email)
+        if norm_phone:
+            qs = qs.filter(phone=norm_phone)
+        latest = qs.order_by('-created_at').first()
+
+        if not latest:
+            return Response(
+                {'error': 'No pending registration found. Please fill out the sign-up form first.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        now = timezone.now()
+        if latest.created_at >= now - datetime.timedelta(seconds=30):
+            return Response(
+                {
+                    'error': 'Please wait a moment before requesting another verification code.',
+                    'retry_after_seconds': 30,
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        SignupOTP.objects.filter(
+            Q(phone=latest.phone) | Q(email__iexact=latest.email),
+            is_verified=False,
+        ).update(expires_at=now)
+
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        new_entry = SignupOTP.objects.create(
+            phone=latest.phone,
+            email=latest.email,
+            username=latest.username,
+            first_name=latest.first_name,
+            last_name=latest.last_name,
+            password_hash=latest.password_hash,
+            otp_code=otp_code,
+            expires_at=now + datetime.timedelta(minutes=10),
+        )
+        payload = _dispatch_signup_otp(new_entry, otp_code)
+        return Response(payload, status=status.HTTP_200_OK)
 
 @method_decorator(csrf_exempt, name='dispatch')
 class LoginView(APIView):
@@ -363,14 +585,6 @@ class NotificationViewSet(viewsets.ModelViewSet):
         notification.is_read = True
         notification.save(update_fields=['is_read'])
         return Response({'status': 'ok'})
-
-
-import datetime
-import secrets
-import re
-from django.utils import timezone
-from .models import PhoneOTP, normalize_ethiopian_phone
-from .services import send_otp_sms, get_or_create_customer_by_phone
 
 
 @method_decorator(csrf_exempt, name='dispatch')

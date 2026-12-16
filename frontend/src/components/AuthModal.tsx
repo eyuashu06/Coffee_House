@@ -40,7 +40,7 @@ export default function AuthModal({
   onSuccessCallback,
   postLoginRedirect = null,
 }: AuthModalProps) {
-  const { login, phoneLogin, sendPhoneOTP, verifyPhoneOTP, register } = useAuth();
+  const { login, phoneLogin, sendPhoneOTP, verifyPhoneOTP, register, verifyRegisterOTP, resendRegisterOTP } = useAuth();
   const { t, language } = useLanguage();
   const router = useRouter();
   const [mode, setMode] = useState<'CUSTOMER_PHONE' | 'LOGIN' | 'REGISTER' | 'FORGOT_PASSWORD'>(
@@ -59,7 +59,7 @@ export default function AuthModal({
   // Form states
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerName, setCustomerName] = useState('');
-  const [usernameOrEmail, setUsernameOrEmail] = useState('');
+  const [loginEmail, setLoginEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [username, setUsername] = useState('');
@@ -67,6 +67,12 @@ export default function AuthModal({
   const [fullName, setFullName] = useState('');
   const [rawPhone, setRawPhone] = useState('');
   const [resetEmail, setResetEmail] = useState('');
+
+  // Signup 6-digit OTP Verification States
+  const [registerStep, setRegisterStep] = useState<'FORM' | 'VERIFY_OTP'>('FORM');
+  const [registerOtpCode, setRegisterOtpCode] = useState('');
+  const [registerOtpHint, setRegisterOtpHint] = useState<string | null>(null);
+  const [registerResendCountdown, setRegisterResendCountdown] = useState(0);
 
   // 6-digit OTP Password Recovery States
   const [forgotStep, setForgotStep] = useState<'EMAIL' | 'OTP'>('EMAIL');
@@ -76,11 +82,14 @@ export default function AuthModal({
 
   React.useEffect(() => {
     let timer: NodeJS.Timeout;
-    if (resendCountdown > 0) {
-      timer = setTimeout(() => setResendCountdown((c) => c - 1), 1000);
+    if (resendCountdown > 0 || registerResendCountdown > 0) {
+      timer = setTimeout(() => {
+        if (resendCountdown > 0) setResendCountdown((c) => c - 1);
+        if (registerResendCountdown > 0) setRegisterResendCountdown((c) => c - 1);
+      }, 1000);
     }
     return () => clearTimeout(timer);
-  }, [resendCountdown]);
+  }, [resendCountdown, registerResendCountdown]);
 
   React.useEffect(() => {
     if (isOpen) {
@@ -93,6 +102,10 @@ export default function AuthModal({
       setPhoneOtpCode('');
       setPhoneOtpHint(null);
       setResendCountdown(0);
+      setRegisterStep('FORM');
+      setRegisterOtpCode('');
+      setRegisterOtpHint(null);
+      setRegisterResendCountdown(0);
       setConfirmPassword('');
       setError(null);
       setSuccess(null);
@@ -137,11 +150,35 @@ export default function AuthModal({
     }
   };
 
+  const handleResendRegisterOTP = async () => {
+    if (registerResendCountdown > 0 || isSubmitting) return;
+    setError(null);
+    setSuccess(null);
+    setIsSubmitting(true);
+    try {
+      const formattedPhone = formatPhone(rawPhone);
+      const res = await resendRegisterOTP({ phone: formattedPhone, email: email.trim() });
+      setRegisterResendCountdown(60);
+      if (res.debug_otp) {
+        setRegisterOtpHint((language === 'am' ? 'የማረጋገጫ ኮድ፦ ' : 'Verification code: ') + res.debug_otp);
+      }
+      setSuccess(
+        language === 'am'
+          ? 'አዲስ ባለ 6-አሃዝ የማረጋገጫ ኮድ ወደ ስልክዎ እና ኢሜይልዎ ተልኳል!'
+          : 'A new 6-digit verification code has been sent to your phone and email!'
+      );
+    } catch (err: any) {
+      setError(err.message || 'Failed to resend verification code.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   // Reject placeholder / undeliverable domains client-side (we email receipts there,
   // and the payment gateway refuses domains without mail infrastructure).
   const validateSignupEmail = (value: string): string | null => {
     const emailValue = value.trim();
-    if (!emailValue) return null; // Email is now optional
+    if (!emailValue) return t('Email address is required.');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailValue)) {
       return t('Enter a valid email address, e.g. name@gmail.com.');
     }
@@ -173,33 +210,52 @@ export default function AuthModal({
       }
     }
 
+    if (mode === 'LOGIN') {
+      const trimmedEmail = loginEmail.trim();
+      if (!trimmedEmail) {
+        setError(t('Email address is required.'));
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail)) {
+        setError(t('Enter a valid email address, e.g. name@gmail.com.'));
+        return;
+      }
+    }
+
     if (mode === 'REGISTER') {
-      if (!fullName.trim()) {
-        setError(language === 'am' ? 'ሙሉ ስም ማስገባት ግዴታ ነው።' : t('Full Name is strictly required.'));
-        return;
-      }
-      const cleanPhoneDigits = rawPhone.replace(/[\s\-\(\)\+]/g, '');
-      if (!cleanPhoneDigits || cleanPhoneDigits.length < 9) {
-        setError(language === 'am' ? 'እባክዎ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር (ቢያንስ 9 አሃዝ) ያስገቡ።' : 'Please enter a valid Ethiopian phone number (at least 9 digits).');
-        return;
-      }
-      if (email.trim()) {
+      if (registerStep === 'FORM') {
+        if (!fullName.trim()) {
+          setError(language === 'am' ? 'ሙሉ ስም ማስገባት ግዴታ ነው።' : t('Full Name is strictly required.'));
+          return;
+        }
+        const cleanPhoneDigits = rawPhone.replace(/[\s\-\(\)\+]/g, '');
+        if (!cleanPhoneDigits || cleanPhoneDigits.length < 9) {
+          setError(language === 'am' ? 'እባክዎ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር (ቢያንስ 9 አሃዝ) ያስገቡ።' : 'Please enter a valid Ethiopian phone number (at least 9 digits).');
+          return;
+        }
+        if (!email.trim()) {
+          setError(t('Email address is required.'));
+          return;
+        }
         const emailError = validateSignupEmail(email);
         if (emailError) {
           setError(emailError);
           return;
         }
-      }
-      if (username.trim() && username.trim().length < 3) {
-        setError(t('Username must be at least 3 characters long.'));
-        return;
-      }
-      if (!password || password.length < 6) {
-        setError(t('Password must be at least 6 characters long.'));
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError(language === 'am' ? 'የይለፍ ቃሎቹ አይዛመዱም።' : 'The passwords do not match.');
+        if (username.trim() && username.trim().length < 3) {
+          setError(t('Username must be at least 3 characters long.'));
+          return;
+        }
+        if (!password || password.length < 6) {
+          setError(t('Password must be at least 6 characters long.'));
+          return;
+        }
+        if (password !== confirmPassword) {
+          setError(language === 'am' ? 'የይለፍ ቃሎቹ አይዛመዱም።' : 'The passwords do not match.');
+          return;
+        }
+      } else if (!registerOtpCode || registerOtpCode.trim().length !== 6) {
+        setError(language === 'am' ? 'እባክዎ ባለ 6-አሃዝ የማረጋገጫ ኮድ ያስገቡ።' : 'Please enter the 6-digit verification code.');
         return;
       }
     }
@@ -236,7 +292,7 @@ export default function AuthModal({
           }, 400);
         }
       } else if (mode === 'LOGIN') {
-        await login(usernameOrEmail, password);
+        await login(loginEmail.trim(), password);
         setSuccess(t('Signed in successfully!'));
         setTimeout(() => {
           onClose();
@@ -255,28 +311,53 @@ export default function AuthModal({
         }, 400);
       } else if (mode === 'REGISTER') {
         const formattedPhone = formatPhone(rawPhone);
-        const nameParts = fullName.trim().split(/\s+/);
-        const firstName = nameParts[0] || fullName.trim();
-        const lastName = nameParts.slice(1).join(' ');
-        await register({
-          username,
-          email: email.trim() || undefined,
-          phone: formattedPhone || undefined,
-          password,
-          confirm_password: confirmPassword,
-          full_name: fullName.trim(),
-          first_name: firstName,
-          last_name: lastName,
-        });
-        setSuccess(t('Account created successfully!'));
-        setTimeout(() => {
-          onClose();
-          if (postLoginRedirect) {
-            router.push(postLoginRedirect);
-          } else if (onSuccessCallback) {
-            onSuccessCallback();
-          }
-        }, 500);
+        if (registerStep === 'FORM') {
+          const nameParts = fullName.trim().split(/\s+/);
+          const firstName = nameParts[0] || fullName.trim();
+          const lastName = nameParts.slice(1).join(' ');
+          const res = await register({
+            username,
+            email: email.trim(),
+            phone: formattedPhone || undefined,
+            password,
+            confirm_password: confirmPassword,
+            full_name: fullName.trim(),
+            first_name: firstName,
+            last_name: lastName,
+          });
+          setRegisterStep('VERIFY_OTP');
+          setRegisterOtpCode('');
+          setRegisterResendCountdown(60);
+          setRegisterOtpHint(
+            res.debug_otp
+              ? (language === 'am' ? 'የማረጋገጫ ኮድ፦ ' : 'Verification code: ') + res.debug_otp
+              : null
+          );
+          setSuccess(
+            language === 'am'
+              ? 'ባለ 6-አሃዝ የማረጋገጫ ኮድ ወደ ስልክዎ እና ኢሜይልዎ ተልኳል። እባክዎ ከዚህ በታች ያስገቡት።'
+              : 'A 6-digit verification code has been sent to your phone and email. Please enter it below.'
+          );
+        } else {
+          await verifyRegisterOTP({
+            phone: formattedPhone,
+            email: email.trim(),
+            otp_code: registerOtpCode.trim(),
+          });
+          setSuccess(
+            language === 'am'
+              ? 'መለያዎ ተረጋግጦ በተሳካ ሁኔታ ገብተዋል!'
+              : 'Account verified and signed in successfully!'
+          );
+          setTimeout(() => {
+            onClose();
+            if (postLoginRedirect) {
+              router.push(postLoginRedirect);
+            } else if (onSuccessCallback) {
+              onSuccessCallback();
+            }
+          }, 500);
+        }
       } else if (mode === 'FORGOT_PASSWORD') {
         if (forgotStep === 'EMAIL') {
           const emailError = validateSignupEmail(resetEmail);
@@ -378,7 +459,7 @@ export default function AuthModal({
               {mode === 'CUSTOMER_PHONE'
                 ? (language === 'am' ? 'የስልክ መግቢያ' : 'Sign In with Phone')
                 : mode === 'LOGIN'
-                ? (language === 'am' ? 'የይለፍ ቃል መግቢያ' : 'Unified Account Sign In')
+                ? (language === 'am' ? 'በኢሜይል መግቢያ' : 'Sign In with Email')
                 : mode === 'REGISTER'
                 ? t('Join Coffee House')
                 : t('Reset Password')}
@@ -416,8 +497,8 @@ export default function AuthModal({
                   : 'text-[var(--muted)] hover:text-[var(--text)]'
               }`}
             >
-              <span className="material-symbols-outlined text-sm shrink-0">lock</span>
-              <span>{language === 'am' ? 'በይለፍ ቃል' : 'Password (All Users)'}</span>
+              <span className="material-symbols-outlined text-sm shrink-0">mail</span>
+              <span>{language === 'am' ? 'በኢሜይል' : 'Email'}</span>
             </button>
           </div>
         )}
@@ -529,18 +610,23 @@ export default function AuthModal({
             <>
               <div>
                 <label className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wider mb-1">
-                  {t('Phone, Username, or Email')}
+                  {t('Email')}
                 </label>
                 <input
-                  type="text"
-                  name="username"
-                  autoComplete="username"
+                  type="email"
+                  name="email"
+                  autoComplete="email"
                   required
-                  value={usernameOrEmail}
-                  onChange={(e) => setUsernameOrEmail(e.target.value)}
-                  placeholder={language === 'am' ? '0911223344 ወይም abebe@gmail.com' : '0911223344 or abebe@gmail.com'}
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="abebe@gmail.com"
                   className="w-full px-3.5 py-2.5 rounded-lg bg-surface-2 border border-[var(--border)] text-[var(--text)] text-sm focus:outline-none focus:border-[#f7b5be] transition-colors"
                 />
+                <p className="text-[11px] text-[var(--muted)] mt-1 leading-relaxed">
+                  {language === 'am'
+                    ? 'አስቀድመው በተመዘገቡበት የኢሜይል አድራሻ ይግቡ።'
+                    : 'Sign in using the email address you signed up with.'}
+                </p>
               </div>
 
               <div>
@@ -580,7 +666,7 @@ export default function AuthModal({
                       key={acct.email}
                       type="button"
                       onClick={() => {
-                        setUsernameOrEmail(acct.email);
+                        setLoginEmail(acct.email);
                         setPassword(acct.password);
                         setError(null);
                       }}
@@ -599,7 +685,7 @@ export default function AuthModal({
             </>
           )}
 
-          {mode === 'REGISTER' && (
+          {mode === 'REGISTER' && registerStep === 'FORM' && (
             <>
               <div>
                 <label className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wider mb-1">
@@ -631,11 +717,12 @@ export default function AuthModal({
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wider mb-1">
-                  {t('Email Address')} <span className="text-[10.5px] font-normal lowercase text-[var(--muted)]">({language === 'am' ? 'አማራጭ' : 'optional'})</span>
+                  {t('Email Address')} <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="email"
                   name="email"
+                  required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="abebe@gmail.com"
@@ -643,7 +730,9 @@ export default function AuthModal({
                   className="w-full px-3.5 py-2 rounded-lg bg-surface-2 border border-[var(--border)] text-[var(--text)] text-sm focus:outline-none focus:border-[#f7b5be]"
                 />
                 <p className="text-[10.5px] text-[var(--muted)] mt-1 leading-relaxed">
-                  {t('Optional: If provided, your receipt and payment confirmation will be sent here.')}
+                  {language === 'am'
+                    ? 'ግዴታ፡ በኢሜይል ለመግባት፣ የይለፍ ቃል ዳግም ለማስጀመር እና ደረሰኝ ለመቀበል ያገለግላል።'
+                    : 'Required: You will use this email to sign in, reset your password, and receive receipts.'}
                 </p>
               </div>
 
@@ -681,6 +770,56 @@ export default function AuthModal({
             </>
           )}
 
+          {mode === 'REGISTER' && registerStep === 'VERIFY_OTP' && (
+            <div className="space-y-3">
+              <div className="p-3 rounded-xl bg-surface-2 border border-[var(--border)] flex items-center justify-between text-xs gap-2">
+                <div className="min-w-0">
+                  <span className="text-[var(--muted)] block text-[10.5px] uppercase font-bold tracking-wider">
+                    {language === 'am' ? 'ኮድ የተላከበት ስልክ እና ኢሜይል' : 'Verification code sent to'}
+                  </span>
+                  <span className="font-bold text-[var(--accent)] font-mono text-xs block truncate">
+                    {formatPhone(rawPhone)}
+                  </span>
+                  <span className="font-medium text-[var(--text)] text-xs block truncate">
+                    {email.trim()}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setRegisterStep('FORM'); setRegisterOtpCode(''); setRegisterOtpHint(null); setError(null); setSuccess(null); }}
+                  className="text-[var(--accent)] hover:underline shrink-0 font-semibold cursor-pointer text-xs"
+                >
+                  {language === 'am' ? 'አስተካክል' : 'Edit details'}
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wider mb-1.5 text-center">
+                  {language === 'am' ? 'ባለ 6-አሃዝ የማረጋገጫ ኮድ (OTP)' : '6-Digit Verification Code (OTP)'}
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  required
+                  autoFocus
+                  value={registerOtpCode}
+                  onChange={(e) => setRegisterOtpCode(e.target.value.replace(/\D/g, ''))}
+                  placeholder="••••••"
+                  className="w-full h-12 text-center text-xl sm:text-2xl font-mono tracking-[0.28em] sm:tracking-[0.38em] rounded-xl bg-surface-2 border border-[var(--border)] text-[var(--accent)] focus:outline-none focus:border-[var(--accent)] font-bold"
+                />
+              </div>
+
+              {registerOtpHint && (
+                <div className="p-2.5 rounded-xl bg-[var(--accent-soft)]/50 border border-[var(--accent)]/30 text-[11.5px] text-[var(--text)] flex items-start gap-2">
+                  <span className="material-symbols-outlined text-base text-[var(--accent)] shrink-0 mt-0.5">info</span>
+                  <span className="leading-relaxed">{registerOtpHint}</span>
+                </div>
+              )}
+            </div>
+          )}
+
           {mode === 'FORGOT_PASSWORD' && forgotStep === 'EMAIL' && (
             <div>
               <label className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wider mb-1">
@@ -702,6 +841,19 @@ export default function AuthModal({
                   : "We'll send a 6-digit OTP verification code directly to your Gmail inbox."}
               </p>
             </div>
+          )}
+
+          {mode === 'REGISTER' && registerStep === 'VERIFY_OTP' && (
+            <button
+              type="button"
+              disabled={isSubmitting || registerResendCountdown > 0}
+              onClick={handleResendRegisterOTP}
+              className="w-full text-center text-xs text-[var(--muted)] hover:text-[var(--accent)] disabled:opacity-50 transition-colors pt-1 cursor-pointer font-medium"
+            >
+              {registerResendCountdown > 0
+                ? (language === 'am' ? `ኮዱን በድጋሚ ለመላክ ${registerResendCountdown} ሰከንድ ይጠብቁ` : `Resend code in ${registerResendCountdown}s`)
+                : (language === 'am' ? 'ኮዱ አልደረሰዎትም? በድጋሚ ላክ' : "Didn't receive code? Resend")}
+            </button>
           )}
 
           {mode === 'FORGOT_PASSWORD' && forgotStep === 'OTP' && (
@@ -791,7 +943,9 @@ export default function AuthModal({
                     : mode === 'LOGIN'
                     ? (language === 'am' ? 'ይግቡ' : 'Sign In')
                     : mode === 'REGISTER'
-                    ? t('Create Account')
+                    ? registerStep === 'FORM'
+                      ? t('Create Account')
+                      : (language === 'am' ? 'አረጋግጥና መለያ ፍጠር' : 'Verify & Sign In')
                     : forgotStep === 'EMAIL'
                     ? (language === 'am' ? 'የማረጋገጫ ኮድ ላክ' : 'Send 6-Digit OTP Code')
                     : (language === 'am' ? 'ኮዱን አረጋግጥ እና ይለፍ ቃል ቀይር' : 'Verify OTP & Reset Password')}
@@ -811,6 +965,19 @@ export default function AuthModal({
               {resendCountdown > 0
                 ? (language === 'am' ? `ኮዱን በድጋሚ ለመላክ ${resendCountdown} ሰከንድ ይጠብቁ` : `Resend code in ${resendCountdown}s`)
                 : (language === 'am' ? 'ኮዱ አልደረሰዎትም? በድጋሚ ላክ' : "Didn't receive SMS code? Resend")}
+            </button>
+          )}
+
+          {mode === 'REGISTER' && registerStep === 'VERIFY_OTP' && (
+            <button
+              type="button"
+              disabled={isSubmitting || registerResendCountdown > 0}
+              onClick={handleResendRegisterOTP}
+              className="w-full text-center text-xs text-[var(--muted)] hover:text-[var(--accent)] disabled:opacity-50 transition-colors pt-1 cursor-pointer font-medium"
+            >
+              {registerResendCountdown > 0
+                ? (language === 'am' ? `ኮዱን በድጋሚ ለመላክ ${registerResendCountdown} ሰከንድ ይጠብቁ` : `Resend code in ${registerResendCountdown}s`)
+                : (language === 'am' ? 'ኮዱ አልደረሰዎትም? በድጋሚ ላክ' : "Didn't receive code? Resend")}
             </button>
           )}
 

@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
-from .models import User, Address, PasswordResetOTP, PhoneOTP
+from .models import User, Address, PasswordResetOTP, PhoneOTP, SignupOTP
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
@@ -29,3 +29,10 @@ class PhoneOTPAdmin(admin.ModelAdmin):
     list_display = ('phone', 'otp_code', 'full_name', 'created_at', 'expires_at', 'is_verified', 'attempts')
     list_filter = ('is_verified', 'created_at')
     search_fields = ('phone', 'otp_code', 'full_name')
+
+
+@admin.register(SignupOTP)
+class SignupOTPAdmin(admin.ModelAdmin):
+    list_display = ('email', 'phone', 'username', 'otp_code', 'created_at', 'expires_at', 'is_verified', 'attempts')
+    list_filter = ('is_verified', 'created_at')
+    search_fields = ('email', 'phone', 'username', 'otp_code')
