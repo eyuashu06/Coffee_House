@@ -1060,8 +1060,14 @@ class RemainingSRSOrdersTests(TestCase):
         self.settings_obj.save()
 
     def test_scheduled_order_creation_and_past_rejection(self):
+        import datetime
+
         self.client.force_authenticate(self.customer)
-        future_dt = (timezone.now() + timedelta(hours=3)).isoformat()
+        eat_tz = RestaurantSettings._eat_timezone()
+        tomorrow = timezone.localtime(timezone.now(), eat_tz).date() + timedelta(days=1)
+        future_dt = datetime.datetime.combine(
+            tomorrow, datetime.time(12, 0), tzinfo=eat_tz
+        ).isoformat()
         res = self.client.post('/api/v1/orders/', {
             'order_type': 'PICKUP',
             'contact_name': 'SRS Tester',
