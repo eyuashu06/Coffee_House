@@ -505,3 +505,59 @@ class LiveVersionAndAuditTests(TestCase):
         self.assertEqual(payload['target_id'], 'TX-123')
         self.assertEqual(payload['ip'], '198.51.100.2')
         self.assertEqual(payload['details'], {'order_number': 'ORD-2026-0001'})
+
+    def test_audit_log_persisted_and_restricted_to_managers(self):
+        from django.contrib.auth import get_user_model
+        from apps.core.audit import record_audit_event
+        from apps.core.models import AuditLog
+
+        User = get_user_model()
+        customer = User.objects.create_user(
+            username='auditcust', email='auditcust@bunahub.et', password='Password123!', role='CUSTOMER'
+        )
+        manager = User.objects.create_user(
+            username='auditmgr', email='auditmgr@bunahub.et', password='Password123!', role='MANAGER', is_staff=True
+        )
+
+        record_audit_event(
+            'payment.refunded',
+            actor=manager,
+            target_type='Payment',
+            target_id='TX-AUDIT-1',
+            details={'reason': 'Out of stock'},
+        )
+        self.assertTrue(AuditLog.objects.filter(action='payment.refunded', target_id='TX-AUDIT-1').exists())
+
+        self.client.force_authenticate(customer)
+        forbidden = self.client.get('/api/v1/audit-logs/')
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(manager)
+        res = self.client.get('/api/v1/audit-logs/?search=TX-AUDIT-1')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['count'], 1)
+        self.assertEqual(res.data['results'][0]['actor_username'], 'auditmgr')
+        self.assertEqual(res.data['results'][0]['action'], 'payment.refunded')
+
+    def test_system_health_endpoint_for_managers_only(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        customer = User.objects.create_user(
+            username='syscust', email='syscust@bunahub.et', password='Password123!', role='CUSTOMER'
+        )
+        manager = User.objects.create_user(
+            username='sysmgr', email='sysmgr@bunahub.et', password='Password123!', role='MANAGER', is_staff=True
+        )
+
+        self.client.force_authenticate(customer)
+        self.assertEqual(self.client.get('/api/v1/system-health/').status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(manager)
+        res = self.client.get('/api/v1/system-health/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('database', res.data)
+        self.assertIn('metrics', res.data)
+        self.assertIn('failed_payments_24h', res.data['metrics'])
+        self.assertIn('webhook_errors_24h', res.data['metrics'])
+        self.assertIn('stuck_orders_count', res.data['metrics'])

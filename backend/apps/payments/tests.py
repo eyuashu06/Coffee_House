@@ -869,3 +869,105 @@ class ManualPaymentAndApprovalTests(TestCase):
         self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_res.data['account_number'], '0911998877')
 
+
+class RefundPaymentAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            username='refund_customer',
+            email='refundcust@example.com',
+            password='Password123!',
+            phone='+251911555666',
+        )
+        self.manager = User.objects.create_user(
+            username='refund_manager',
+            email='refundmgr@example.com',
+            password='Password123!',
+            role='MANAGER',
+            is_staff=True,
+        )
+        self.order = Order.objects.create(
+            customer=self.customer,
+            order_number='ORD-REFUND-01',
+            order_type='PICKUP',
+            contact_name='Refund Tester',
+            contact_phone='+251911555666',
+            subtotal_etb=Decimal('300.00'),
+            total_amount_etb=Decimal('300.00'),
+            status='PLACED',
+        )
+        self.payment = Payment.objects.create(
+            order=self.order,
+            tx_ref='TX-REFUND-01',
+            payment_method='telebirr',
+            amount_etb=Decimal('300.00'),
+            status='SUCCESS',
+        )
+
+    def test_customer_cannot_refund_payment(self):
+        self.client.force_authenticate(self.customer)
+        res = self.client.post(f'/api/v1/payments/{self.payment.id}/refund/', {
+            'reason': 'Self refund attempt',
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_manager_can_refund_successful_payment_once(self):
+        from apps.orders.models import OrderStatusHistory
+        self.client.force_authenticate(self.manager)
+        res = self.client.post(f'/api/v1/payments/{self.payment.id}/refund/', {
+            'reason': 'Item out of stock',
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, 'REFUNDED')
+        self.assertEqual(self.payment.refund_reason, 'Item out of stock')
+        self.assertEqual(self.payment.refunded_by, self.manager)
+        self.assertIsNotNone(self.payment.refunded_at)
+        self.assertTrue(
+            OrderStatusHistory.objects.filter(
+                order=self.order,
+                notes__icontains='Payment refunded',
+            ).exists()
+        )
+
+        # Second refund rejected
+        second = self.client.post(f'/api/v1/payments/{self.payment.id}/refund/', {
+            'reason': 'Duplicate',
+        }, format='json')
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_cash_on_delivery_can_be_disabled_by_manager(self):
+        from apps.orders.models import RestaurantSettings
+
+        pending_order = Order.objects.create(
+            customer=self.customer,
+            order_number='ORD-CASH-TOGGLE-1',
+            order_type='PICKUP',
+            contact_name='Cash Tester',
+            contact_phone='+251911555666',
+            subtotal_etb=Decimal('200.00'),
+            total_amount_etb=Decimal('200.00'),
+            status='PENDING_PAYMENT',
+        )
+        settings_obj = RestaurantSettings.get_settings()
+        settings_obj.allow_cash_on_delivery = False
+        settings_obj.save()
+
+        self.client.force_authenticate(self.customer)
+        blocked = self.client.post('/api/v1/payments/initialize/', {
+            'order_id': pending_order.id,
+            'payment_method': 'cash',
+            'phone_number': '+251911555666',
+        }, format='json')
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+
+        settings_obj.allow_cash_on_delivery = True
+        settings_obj.save()
+        allowed = self.client.post('/api/v1/payments/initialize/', {
+            'order_id': pending_order.id,
+            'payment_method': 'cash',
+            'phone_number': '+251911555666',
+        }, format='json')
+        self.assertEqual(allowed.status_code, status.HTTP_200_OK)
+        self.assertTrue(allowed.data['pending_approval'])
+

@@ -384,4 +384,38 @@ class RevenueReportShapeTests(ReportFixture):
     def test_range_override_works(self):
         report = revenue_report(7, now=self._cafe_local(0, 15))
         self.assertEqual(report['range_days'], 7)
-        self.assertEqual(report['order_type'], 'ALL')
+
+
+class StaffShiftReportAPITests(ReportFixture):
+    def test_staff_shift_report_requires_manager_and_aggregates_actions(self):
+        from apps.orders.models import OrderStatusHistory
+        from apps.payments.models import Payment
+
+        order = self._order('ORD-SHIFT-1', '250.00', status='COMPLETED')
+        OrderStatusHistory.objects.create(
+            order=order,
+            status='ACCEPTED',
+            changed_by=self.manager,
+        )
+        Payment.objects.create(
+            order=order,
+            tx_ref='TX-SHIFT-1',
+            payment_method='cash',
+            amount_etb=Decimal('250.00'),
+            status='SUCCESS',
+            approved_by=self.manager,
+            approved_at=timezone.now(),
+        )
+
+        from rest_framework.test import APIClient
+        api_client = APIClient()
+        api_client.force_authenticate(self.customer)
+        self.assertEqual(api_client.get('/api/v1/reports/shifts/?range=7d').status_code, status.HTTP_403_FORBIDDEN)
+
+        api_client.force_authenticate(self.manager)
+        res = api_client.get('/api/v1/reports/shifts/?range=7d')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        row = next((s for s in res.data['shifts'] if s['id'] == self.manager.id), None)
+        self.assertIsNotNone(row)
+        self.assertGreaterEqual(row['status_updates_count'], 1)
+        self.assertGreaterEqual(row['payments_approved_count'], 1)

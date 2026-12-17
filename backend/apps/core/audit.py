@@ -48,6 +48,26 @@ def record_audit_event(
             'details': details if isinstance(details, dict) else {},
         }
         audit_logger.info(json.dumps(payload, default=str, sort_keys=True))
+
+        # Best-effort DB persistence so Manager/Owner dashboard can browse audit history (FR-D11).
+        try:
+            from django.contrib.auth import get_user_model
+            from apps.core.models import AuditLog
+
+            UserModel = get_user_model()
+            actor_obj = actor if (is_auth and isinstance(actor, UserModel) and getattr(actor, 'pk', None)) else None
+            AuditLog.objects.create(
+                actor=actor_obj,
+                actor_username=(payload['actor_username'] or '')[:150],
+                actor_role=(payload['actor_role'] or '')[:30],
+                action=payload['action'][:100],
+                target_type=payload['target_type'][:80],
+                target_id=payload['target_id'][:100],
+                ip_address=(payload['ip'] or '')[:64],
+                details=payload['details'],
+            )
+        except Exception:
+            pass
     except Exception:
         # Audit emission must never break primary order/payment workflows.
         pass

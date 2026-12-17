@@ -3,7 +3,7 @@ import uuid
 from rest_framework import serializers
 from decimal import Decimal
 from django.utils import timezone
-from .models import Order, OrderItem, OrderItemAddOn, DeliveryZone, RestaurantSettings
+from .models import Order, OrderItem, OrderItemAddOn, DeliveryZone, RestaurantSettings, HolidayClosure
 from apps.menu.models import MenuItem
 from apps.accounts.models import normalize_ethiopian_phone
 
@@ -15,6 +15,24 @@ class DeliveryZoneSerializer(serializers.ModelSerializer):
         model = DeliveryZone
         fields = '__all__'
 
+    def validate_name(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError('Delivery zone name is required.')
+        return cleaned
+
+    def validate_delivery_fee_etb(self, value):
+        if value is None or value < Decimal('0.00'):
+            raise serializers.ValidationError('Delivery fee cannot be negative.')
+        return value
+
+
+class HolidayClosureSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = HolidayClosure
+        fields = ('id', 'date', 'reason', 'is_closed', 'created_at')
+        read_only_fields = ('id', 'created_at')
+
 
 class RestaurantSettingsSerializer(serializers.ModelSerializer):
     is_currently_open = serializers.BooleanField(read_only=True)
@@ -23,6 +41,32 @@ class RestaurantSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = RestaurantSettings
         fields = '__all__'
+        read_only_fields = ('manual_override_until',)
+
+    def validate_default_prep_minutes(self, value):
+        if value is None or value < 1 or value > 240:
+            raise serializers.ValidationError('Default prep time must be between 1 and 240 minutes.')
+        return value
+
+    def validate_tax_rate_percent(self, value):
+        if value is None or value < Decimal('0.00') or value > Decimal('50.00'):
+            raise serializers.ValidationError('Tax rate must be between 0% and 50%.')
+        return value
+
+    def validate_min_order_etb(self, value):
+        if value is None or value < Decimal('0.00'):
+            raise serializers.ValidationError('Minimum order amount cannot be negative.')
+        return value
+
+    def validate_max_items_per_order(self, value):
+        if value is None or value < 1 or value > 200:
+            raise serializers.ValidationError('Maximum items per order must be between 1 and 200.')
+        return value
+
+    def validate_busy_extra_prep_minutes(self, value):
+        if value is None or value < 0 or value > 120:
+            raise serializers.ValidationError('Busy extra prep time must be between 0 and 120 minutes.')
+        return value
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -30,8 +74,11 @@ class RestaurantSettingsSerializer(serializers.ModelSerializer):
         data['is_open'] = instance.is_currently_open
         data['manual_is_open'] = instance.is_open
         data['is_currently_open'] = instance.is_currently_open
+        data['is_busy_paused'] = bool(instance.busy_mode and instance.busy_pause_orders)
         data['opening_hours'] = instance.effective_opening_hours
         data['opening_hours_am'] = instance.opening_hours_am
+        holiday = instance.active_holiday_closure()
+        data['active_holiday_reason'] = holiday.reason if holiday else None
         return data
 
 
@@ -108,9 +155,17 @@ class OrderSerializer(serializers.ModelSerializer):
             'subtotal_etb',
             'discount_etb',
             'promo_title',
+            'tax_rate_percent',
+            'tax_etb',
             'delivery_fee_etb',
             'total_amount_etb',
             'status',
+            'scheduled_for',
+            'loyalty_points_used',
+            'loyalty_points_earned',
+            'rating',
+            'feedback',
+            'rated_at',
             'notes',
             'estimated_prep_minutes',
             'rejection_reason',
@@ -120,7 +175,11 @@ class OrderSerializer(serializers.ModelSerializer):
             'latest_payment',
             'payment_state',
         )
-        read_only_fields = ('id', 'order_number', 'customer', 'created_at', 'placed_at')
+        read_only_fields = (
+            'id', 'order_number', 'customer', 'created_at', 'placed_at',
+            'tax_rate_percent', 'tax_etb',
+            'loyalty_points_used', 'loyalty_points_earned', 'rating', 'feedback', 'rated_at',
+        )
 
     def get_latest_payment(self, order):
         """Latest payment attempt, so the customer and staff can track approval/payment."""
@@ -162,6 +221,9 @@ class OrderSerializer(serializers.ModelSerializer):
             'approved_at': payment.approved_at,
             'approved_by': payment.approved_by.username if payment.approved_by else None,
             'approval_notes': payment.approval_notes,
+            'refund_reason': payment.refund_reason,
+            'refunded_at': payment.refunded_at,
+            'refunded_by': payment.refunded_by.username if payment.refunded_by else None,
             'phone_number': payment.phone_number,
             'checkout_url': payment.checkout_url,
             'created_at': payment.created_at,
@@ -192,6 +254,8 @@ class OrderSerializer(serializers.ModelSerializer):
             return 'paid'
 
         statuses = {payment.status for payment in payments}
+        if 'REFUNDED' in statuses:
+            return 'refunded'
         if 'PENDING' in statuses:
             return 'settling'
         if statuses & {'FAILED', 'ABANDONED'}:
@@ -233,12 +297,43 @@ class OrderSerializer(serializers.ModelSerializer):
         items = attrs.get('items')
         if items is not None and not items:
             raise serializers.ValidationError({'items': ['Your cart is empty.']})
-        if items and len(items) > 50:
-            raise serializers.ValidationError({'items': ['An order cannot contain more than 50 items.']})
+        venue_rules = RestaurantSettings.get_settings()
+        max_total_items = int(venue_rules.max_items_per_order or 50)
+        if items:
+            total_qty = sum(int(item.get('quantity') or 1) for item in items)
+            if total_qty > max_total_items:
+                raise serializers.ValidationError({
+                    'items': [f'An order cannot exceed {max_total_items} total items.']
+                })
 
         notes = attrs.get('notes')
         if notes and len(notes) > 1000:
             attrs['notes'] = notes[:1000]
+
+        scheduled_for = attrs.get('scheduled_for')
+        if scheduled_for is not None:
+            import datetime
+            now = timezone.now()
+            if scheduled_for < now + datetime.timedelta(minutes=10):
+                raise serializers.ValidationError({
+                    'scheduled_for': ['Scheduled time must be at least 10 minutes in the future.']
+                })
+            if scheduled_for > now + datetime.timedelta(days=7):
+                raise serializers.ValidationError({
+                    'scheduled_for': ['Orders can be scheduled up to 7 days in advance.']
+                })
+            venue = RestaurantSettings.get_settings()
+            if not venue.is_store_within_operating_hours(scheduled_for):
+                holiday = venue.active_holiday_closure(scheduled_for)
+                if holiday:
+                    raise serializers.ValidationError({
+                        'scheduled_for': [f'Store is closed on that date ({holiday.reason}).']
+                    })
+                raise serializers.ValidationError({
+                    'scheduled_for': [
+                        f'Selected time is outside operating hours ({venue.effective_opening_hours}).'
+                    ]
+                })
 
         return attrs
 
@@ -285,13 +380,16 @@ class OrderSerializer(serializers.ModelSerializer):
         # order is not promised the same wait as a drink-only one. If no line has its
         # own prep time, fall back to the venue's setting so every order still has one
         # the customer can be shown instead of a model default nobody set.
+        venue_settings = RestaurantSettings.get_settings()
         if not validated_data.get('estimated_prep_minutes') and items_data:
             prep_minutes = self._order_prep_minutes_from_lines(items_data)
             if prep_minutes:
                 validated_data['estimated_prep_minutes'] = prep_minutes
         if not validated_data.get('estimated_prep_minutes'):
+            validated_data['estimated_prep_minutes'] = venue_settings.default_prep_minutes
+        if venue_settings.busy_mode and venue_settings.busy_extra_prep_minutes:
             validated_data['estimated_prep_minutes'] = (
-                RestaurantSettings.get_settings().default_prep_minutes
+                int(validated_data['estimated_prep_minutes']) + int(venue_settings.busy_extra_prep_minutes)
             )
 
         # The delivery fee comes from the zone the customer chose, not from the browser.
@@ -310,6 +408,12 @@ class OrderSerializer(serializers.ModelSerializer):
         item_subtotals = [line['fields']['subtotal_etb'] for line in prepared_lines]
         items_subtotal = sum(item_subtotals, Decimal('0'))
 
+        min_order = Decimal(str(venue_settings.min_order_etb or '0.00'))
+        if min_order > Decimal('0.00') and items_subtotal < min_order:
+            raise serializers.ValidationError({
+                'items': [f'Minimum order subtotal is {min_order:.2f} ETB.']
+            })
+
         # Apply active PromotionalEvent percentage discount (server-side only)
         requested_code = str(self.initial_data.get('promo_code') or '').strip().upper()
         discount_etb, promo_title = self._resolve_active_discount(items_subtotal, requested_code)
@@ -317,10 +421,48 @@ class OrderSerializer(serializers.ModelSerializer):
         # Item subtotals minus discount plus delivery fee are the total.
         # Whatever the browser sent in total_amount_etb / discount_etb is discarded.
         discounted_subtotal = max(Decimal('0.00'), items_subtotal - discount_etb)
+
+        # Optional loyalty point redemption (1 point = 1 ETB discount, atomic under row lock)
+        try:
+            requested_points = int(self.initial_data.get('redeem_points') or 0)
+        except (TypeError, ValueError):
+            requested_points = 0
+        points_used = 0
+        if requested_points > 0 and validated_data.get('customer') is not None:
+            from django.contrib.auth import get_user_model
+            from django.db import transaction
+            UserModel = get_user_model()
+            with transaction.atomic():
+                locked_user = UserModel.objects.select_for_update().get(pk=validated_data['customer'].pk)
+                available_points = int(locked_user.loyalty_points or 0)
+                if requested_points > available_points:
+                    raise serializers.ValidationError({
+                        'redeem_points': [f'You only have {available_points} loyalty points available.']
+                    })
+                max_usable = int(discounted_subtotal)
+                points_used = min(requested_points, available_points, max_usable)
+                if points_used > 0:
+                    locked_user.loyalty_points = available_points - points_used
+                    locked_user.save(update_fields=['loyalty_points'])
+                    discount_etb += Decimal(points_used)
+                    discounted_subtotal = max(Decimal('0.00'), items_subtotal - discount_etb)
+                    loyalty_tag = f"Loyalty (-{points_used} pts)"
+                    promo_title = f"{promo_title} + {loyalty_tag}" if promo_title else loyalty_tag
+
+        tax_rate = Decimal(str(venue_settings.tax_rate_percent or '0.00'))
+        tax_etb = (
+            (discounted_subtotal * tax_rate / Decimal('100')).quantize(Decimal('0.01'))
+            if tax_rate > Decimal('0.00')
+            else Decimal('0.00')
+        )
+
         validated_data['subtotal_etb'] = items_subtotal
         validated_data['discount_etb'] = discount_etb
-        validated_data['promo_title'] = promo_title
-        validated_data['total_amount_etb'] = discounted_subtotal + delivery_fee
+        validated_data['promo_title'] = promo_title[:150]
+        validated_data['loyalty_points_used'] = points_used
+        validated_data['tax_rate_percent'] = tax_rate
+        validated_data['tax_etb'] = tax_etb
+        validated_data['total_amount_etb'] = discounted_subtotal + tax_etb + delivery_fee
 
         order = Order.objects.create(**validated_data)
 
@@ -410,6 +552,13 @@ class OrderSerializer(serializers.ModelSerializer):
 
         base_price = Decimal('0')
         if menu_item:
+            if not menu_item.is_available:
+                raise serializers.ValidationError({'items': [f"'{menu_item.name}' is currently sold out."]})
+            if (menu_item.available_from or menu_item.available_until) and not menu_item.is_available_now():
+                window_str = f"{menu_item.available_from.strftime('%H:%M') if menu_item.available_from else 'open'} – {menu_item.available_until.strftime('%H:%M') if menu_item.available_until else 'close'} EAT"
+                raise serializers.ValidationError({
+                    'items': [f"'{menu_item.name}' is only available during {window_str}."]
+                })
             base_price = Decimal(str(menu_item.base_price_etb))
             if not item_info.get('item_name'):
                 item_info['item_name'] = menu_item.name

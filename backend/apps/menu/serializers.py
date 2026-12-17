@@ -2,9 +2,34 @@ from rest_framework import serializers
 from .models import Category, MenuItem, ItemVariant, AddOn, CafeSettings, CafeLocation, PromotionalEvent
 
 class CategorySerializer(serializers.ModelSerializer):
+    slug = serializers.SlugField(required=False, allow_blank=True)
+
     class Meta:
         model = Category
         fields = ['id', 'name', 'slug', 'icon', 'display_order', 'is_active']
+
+    def validate_name(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError('Category name is required.')
+        return cleaned
+
+    def create(self, validated_data):
+        from django.utils.text import slugify
+        if not validated_data.get('slug'):
+            base_slug = slugify(validated_data.get('name', 'category')) or 'category'
+            slug = base_slug
+            idx = 1
+            while Category.objects.filter(slug=slug).exists():
+                slug = f"{base_slug}-{idx}"
+                idx += 1
+            validated_data['slug'] = slug
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        if validated_data.get('slug') == '':
+            validated_data.pop('slug', None)
+        return super().update(instance, validated_data)
 
 class ItemVariantSerializer(serializers.ModelSerializer):
     class Meta:
@@ -33,6 +58,14 @@ class MenuItemSerializer(serializers.ModelSerializer):
     category_slug = serializers.CharField(source='category.slug', read_only=True)
     category_name = serializers.CharField(source='category.name', read_only=True)
     slug = serializers.SlugField(required=False, allow_blank=True)
+    is_available_now = serializers.BooleanField(read_only=True)
+    popularity_count = serializers.SerializerMethodField()
+    dietary_tags = serializers.ListField(
+        child=serializers.CharField(max_length=40), required=False, default=list
+    )
+    allergens = serializers.ListField(
+        child=serializers.CharField(max_length=40), required=False, default=list
+    )
 
     class Meta:
         model = MenuItem
@@ -40,9 +73,15 @@ class MenuItemSerializer(serializers.ModelSerializer):
             'id', 'name', 'slug', 'description', 'category', 'category_id',
             'base_price_etb', 'price', 'image', 'clear_image', 'image_display', 'image_url',
             'category_slug', 'category_name',
-            'is_available',
-            'is_signature', 'variants', 'add_ons'
+            'is_available', 'is_available_now',
+            'is_signature', 'is_popular', 'is_new', 'popularity_count', 'is_daily_special',
+            'available_from', 'available_until',
+            'dietary_tags', 'allergens',
+            'variants', 'add_ons'
         ]
+
+    def get_popularity_count(self, obj):
+        return int(getattr(obj, 'popularity_count', 0) or 0)
 
     def to_internal_value(self, data):
         mutable_data = data.copy() if hasattr(data, 'copy') else dict(data)
@@ -59,6 +98,22 @@ class MenuItemSerializer(serializers.ModelSerializer):
                 mutable_data['category_id'] = first_cat.id
             else:
                 mutable_data.pop('category_id', None)
+
+        # Normalize optional time/list fields from multipart or JSON forms
+        import json
+        for time_field in ('available_from', 'available_until'):
+            if time_field in mutable_data and mutable_data[time_field] == '':
+                mutable_data[time_field] = None
+        for list_field in ('dietary_tags', 'allergens'):
+            if list_field in mutable_data:
+                raw_val = mutable_data[list_field]
+                if isinstance(raw_val, str):
+                    try:
+                        parsed = json.loads(raw_val)
+                        if isinstance(parsed, list):
+                            mutable_data[list_field] = parsed
+                    except Exception:
+                        mutable_data[list_field] = [v.strip() for v in raw_val.split(',') if v.strip()]
 
         return super().to_internal_value(mutable_data)
 

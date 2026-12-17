@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Offline · Coffee House (Buna Hub)</title>
+  <style>
+    :root {
+      --bg: #131313;
+      --surface: #221417;
+      --border: rgba(251, 187, 80, 0.25);
+      --text: #fff9f6;
+      --muted: #cbbfb9;
+      --accent: #fbbb50;
+      --contrast: #131313;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .card {
+      max-width: 420px;
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 32px 26px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .badge {
+      display: inline-block;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(251, 187, 80, 0.14);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+    h1 {
+      font-size: 24px;
+      margin-bottom: 10px;
+    }
+    p {
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--muted);
+      margin-bottom: 14px;
+    }
+    .am {
+      font-size: 13px;
+      opacity: 0.9;
+      margin-bottom: 22px;
+    }
+    button {
+      width: 100%;
+      height: 44px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--contrast);
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="badge">Coffee House · Buna Hub</span>
+    <h1>You Are Currently Offline</h1>
+    <p>No internet connection detected. Check your mobile data or Wi-Fi and tap below to reconnect and continue ordering.</p>
+    <p class="am">የኢንተርኔት ግንኙነት የለም። እባክዎ ዋይፋይ ወይም ሞባይል ዳታዎን ያረጋግጡና እንደገና ይሞክሩ።</p>
+    <button type="button" onclick="window.location.reload()">Try Again · እንደገና ሞክር</button>
+  </main>
+</body>
+</html>

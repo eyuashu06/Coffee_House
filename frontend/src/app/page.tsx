@@ -6,6 +6,7 @@ import CartDrawer, { CartItem } from '../components/CartDrawer';
 import AuthModal from '../components/AuthModal';
 import ItemModal from '../components/ItemModal';
 import AssistantChat from '../components/AssistantChat';
+import OnboardingModal from '../components/OnboardingModal';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import LanguageToggle from '../components/LanguageToggle';
@@ -180,7 +181,12 @@ export default function Home() {
     const [authPromptMessage, setAuthPromptMessage] = useState<string | null>(null);
     const [postLoginRedirect, setPostLoginRedirect] = useState<string | null>(null);
     const [activeCat, setActiveCat] = useState('all');
+    const [dietaryFilter, setDietaryFilter] = useState<string>('all');
+    const [menuSort, setMenuSort] = useState<'featured' | 'popular' | 'price_asc' | 'price_desc' | 'newest'>('featured');
     const [menuSearch, setMenuSearch] = useState('');
+    const [activeHolidayReason, setActiveHolidayReason] = useState<string | null>(null);
+    const [qrTableBanner, setQrTableBanner] = useState<string | null>(null);
+    const [isGuideOpen, setIsGuideOpen] = useState(false);
     const [bookingData, setBookingData] = useState<{ name: string; date_time: string; party_size: number | string; contact_phone: string }>({ name: '', date_time: '', party_size: 2, contact_phone: '' });
     const [bookingDate, setBookingDate] = useState('');
     const [bookingTime, setBookingTime] = useState('');
@@ -199,13 +205,16 @@ export default function Home() {
     useEffect(() => {
         const checkStoreStatus = async () => {
             try {
-                const res = await apiFetch('/api/v1/restaurant-settings/');
+                const res = await apiFetch('/api/v1/restaurant-settings/', {
+                    cache: 'no-store',
+                });
                 if (res.ok) {
                     const data = await res.json();
                     const backendOpen = data.is_currently_open !== undefined
                         ? Boolean(data.is_currently_open)
                         : (data.is_open !== false);
                     setIsOpenNow(backendOpen);
+                    setActiveHolidayReason(data.active_holiday_reason || null);
                     return;
                 }
             } catch {}
@@ -213,9 +222,30 @@ export default function Home() {
             setIsOpenNow(isWithinEthiopianOperatingHours());
         };
 
+        const handleVisibilityOrFocus = () => {
+            if (document.visibilityState === 'visible') {
+                void checkStoreStatus();
+            }
+        };
+
         checkStoreStatus();
         const timer = setInterval(checkStoreStatus, 60000); // Check every minute
-        return () => clearInterval(timer);
+        window.addEventListener('focus', handleVisibilityOrFocus);
+        document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+        return () => {
+            clearInterval(timer);
+            window.removeEventListener('focus', handleVisibilityOrFocus);
+            document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        const table = params.get('table')?.trim();
+        if (table) {
+            setQrTableBanner(table);
+        }
     }, []);
 
     // Order tracking. This used to be a form that always printed a hardcoded
@@ -895,20 +925,53 @@ export default function Home() {
 
     const birr = language === 'am' ? 'ብር' : 'Br';
 
-    const filteredItems = items.filter((item) => {
-        const matchesCategory = activeCat === 'all' || item.category_slug === activeCat;
-        const q = menuSearch.toLowerCase().trim();
-        if (!q) return matchesCategory;
-        const translatedName = tItem(item.name)?.toLowerCase() || '';
-        const translatedDesc = tItemDescription(item.description)?.toLowerCase() || '';
-        const rawName = (item.name || '').toLowerCase();
-        const rawDesc = (item.description || '').toLowerCase();
-        const catName = (item.category_name || '').toLowerCase();
-        const matchesSearch = rawName.includes(q) || translatedName.includes(q) ||
-            rawDesc.includes(q) || translatedDesc.includes(q) ||
-            catName.includes(q);
-        return matchesCategory && matchesSearch;
-    });
+    const filteredItems = items
+        .filter((item) => {
+            const matchesCategory = activeCat === 'all' || item.category_slug === activeCat;
+            const itemTags = (item.dietary_tags || []).map((tag) => tag.toLowerCase());
+            const isPopularItem = Boolean(item.is_popular || item.is_signature || (item.popularity_count ?? 0) >= 3);
+            const matchesDietary =
+                dietaryFilter === 'all' ||
+                (dietaryFilter === 'special'
+                    ? Boolean(item.is_daily_special)
+                    : dietaryFilter === 'popular'
+                    ? isPopularItem
+                    : dietaryFilter === 'new'
+                    ? Boolean(item.is_new)
+                    : itemTags.includes(dietaryFilter));
+            const q = menuSearch.toLowerCase().trim();
+            if (!q) return matchesCategory && matchesDietary;
+            const translatedName = tItem(item.name)?.toLowerCase() || '';
+            const translatedDesc = tItemDescription(item.description)?.toLowerCase() || '';
+            const rawName = (item.name || '').toLowerCase();
+            const rawDesc = (item.description || '').toLowerCase();
+            const catName = (item.category_name || '').toLowerCase();
+            const tagsStr = [...(item.dietary_tags || []), ...(item.allergens || [])].join(' ').toLowerCase();
+            const matchesSearch = rawName.includes(q) || translatedName.includes(q) ||
+                rawDesc.includes(q) || translatedDesc.includes(q) ||
+                catName.includes(q) || tagsStr.includes(q);
+            return matchesCategory && matchesDietary && matchesSearch;
+        })
+        .sort((a, b) => {
+            if (menuSort === 'price_asc') {
+                return Number(a.price || a.base_price_etb || 0) - Number(b.price || b.base_price_etb || 0);
+            }
+            if (menuSort === 'price_desc') {
+                return Number(b.price || b.base_price_etb || 0) - Number(a.price || a.base_price_etb || 0);
+            }
+            if (menuSort === 'popular') {
+                const scoreA = (a.is_popular ? 1000 : 0) + (a.popularity_count ?? 0) + (a.is_signature ? 10 : 0);
+                const scoreB = (b.is_popular ? 1000 : 0) + (b.popularity_count ?? 0) + (b.is_signature ? 10 : 0);
+                return scoreB - scoreA;
+            }
+            if (menuSort === 'newest') {
+                const newA = a.is_new ? 1 : 0;
+                const newB = b.is_new ? 1 : 0;
+                if (newA !== newB) return newB - newA;
+                return b.id - a.id;
+            }
+            return 0;
+        });
 
     const categories = Array.from(new Set(items.map(item => item.category_slug)))
         .filter(Boolean)
@@ -1015,6 +1078,38 @@ export default function Home() {
                         </div>
                     </div>
                 </header>
+
+                {/* ======================= HOLIDAY & TABLE QR BANNERS ======================= */}
+                {(activeHolidayReason || qrTableBanner) && (
+                    <div className="px-4 sm:px-6 pt-3">
+                        <div className="max-w-[1360px] mx-auto space-y-2">
+                            {activeHolidayReason && (
+                                <div className="px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[13px] flex items-center justify-between gap-3">
+                                    <span className="font-medium">
+                                        {language === 'am' ? 'የበዓል / የመዝጊያ ማስታወቂያ፦ ' : 'Holiday Notice: '}
+                                        {activeHolidayReason}
+                                    </span>
+                                </div>
+                            )}
+                            {qrTableBanner && (
+                                <div className="px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[13px] flex items-center justify-between gap-3">
+                                    <span className="font-semibold">
+                                        {language === 'am'
+                                            ? `ለጠረጴዛ ${qrTableBanner} ትዕዛዝ እያዘጋጁ ነው (Dine-In QR)`
+                                            : `Table ${qrTableBanner} QR Mode Active — Dine-In order will automatically tag Table ${qrTableBanner}`}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsCartOpen(true)}
+                                        className="px-3 py-1 rounded-full bg-emerald-500 text-black text-xs font-bold shrink-0"
+                                    >
+                                        {t('Open Cart')}
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
 
                 {/* ======================= HERO (text + slideshow side by side) ======================= */}
                 <section className="px-4 sm:px-6 pt-6 sm:pt-10">
@@ -1279,6 +1374,53 @@ export default function Home() {
                                 </div>
                             </div>
 
+                            {/* Dietary, Popular, New & Sort bar */}
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                {[
+                                    { id: 'all', label: language === 'am' ? 'ሁሉም አይነቶች' : 'All Dietary' },
+                                    { id: 'popular', label: language === 'am' ? 'ተወዳጅ' : 'Popular' },
+                                    { id: 'new', label: language === 'am' ? 'አዲስ' : 'New' },
+                                    { id: 'special', label: language === 'am' ? 'የዕለቱ ልዩ' : 'Daily Specials' },
+                                    { id: 'vegan', label: language === 'am' ? 'ቪጋን / ጾም' : 'Vegan' },
+                                    { id: 'vegetarian', label: language === 'am' ? 'ቬጀቴሪያን' : 'Vegetarian' },
+                                    { id: 'gluten-free', label: language === 'am' ? 'ግሉተን የሌለው' : 'Gluten-Free' },
+                                    { id: 'dairy-free', label: language === 'am' ? 'ወተት የሌለው' : 'Dairy-Free' },
+                                    { id: 'spicy', label: language === 'am' ? 'ቅመም' : 'Spicy' },
+                                ].map((pill) => (
+                                    <button
+                                        key={pill.id}
+                                        type="button"
+                                        onClick={() => setDietaryFilter(pill.id)}
+                                        className={`px-3 py-1 rounded-full text-[11.5px] font-semibold border transition-colors ${
+                                            dietaryFilter === pill.id
+                                                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                                                : 'bg-[var(--surface)] border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)]/50'
+                                        }`}
+                                    >
+                                        {pill.label}
+                                    </button>
+                                ))}
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <label htmlFor="menu-sort-select" className="text-[11.5px] font-semibold text-[var(--muted)]">
+                                        {t('Sort')}:
+                                    </label>
+                                    <select
+                                        id="menu-sort-select"
+                                        value={menuSort}
+                                        onChange={(e) => setMenuSort(e.target.value as typeof menuSort)}
+                                        className="h-8 px-2.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] text-[11.5px] font-semibold focus:border-[var(--accent)] focus:outline-none cursor-pointer"
+                                    >
+                                        <option value="featured">{t('Featured')}</option>
+                                        <option value="popular">{t('Most Popular')}</option>
+                                        <option value="price_asc">{t('Price: Low to High')}</option>
+                                        <option value="price_desc">{t('Price: High to Low')}</option>
+                                        <option value="newest">{t('Newest')}</option>
+                                    </select>
+                                </div>
+                            </div>
+
                             {menuStatus === 'loading' && items.length === 0 ? (
                                 <div aria-busy="true" aria-label={t('Loading menu')} className="mt-8 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 pb-8">
                                     {Array.from({ length: 8 }).map((_, index) => (
@@ -1325,6 +1467,7 @@ export default function Home() {
                                     <div className="mt-8 sm:hidden flex flex-col gap-3 pb-24">
                                         {filteredItems.map((item) => {
                                             const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_pizza_cafe_2.jpg';
+                                            const isAvailableNow = item.is_available_now !== false && item.is_available !== false;
                                             return (
                                                 <div
                                                     key={item.id}
@@ -1368,10 +1511,43 @@ export default function Home() {
                                                             <p className="mt-1 text-[12px] leading-snug text-[var(--muted)] line-clamp-2">
                                                                 {tItemDescription(item.description)}
                                                             </p>
+                                                            {(item.is_daily_special || item.is_popular || item.is_new || (item.available_from && item.available_until) || (item.dietary_tags && item.dietary_tags.length > 0)) && (
+                                                                <div className="mt-1.5 flex flex-wrap gap-1">
+                                                                    {item.is_popular && (
+                                                                        <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 text-[9.5px] font-bold">
+                                                                            {t('Popular')}
+                                                                        </span>
+                                                                    )}
+                                                                    {item.is_new && (
+                                                                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-400 text-[9.5px] font-bold">
+                                                                            {t('New')}
+                                                                        </span>
+                                                                    )}
+                                                                    {item.is_daily_special && (
+                                                                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[9.5px] font-bold">
+                                                                            {t('Special')}
+                                                                        </span>
+                                                                    )}
+                                                                    {item.available_from && item.available_until && (
+                                                                        <span className="px-1.5 py-0.5 rounded bg-[var(--surface-2)] text-[var(--muted)] text-[9.5px] font-mono">
+                                                                            {item.available_from.slice(0, 5)}–{item.available_until.slice(0, 5)}
+                                                                        </span>
+                                                                    )}
+                                                                    {(item.dietary_tags || []).slice(0, 2).map((tag) => (
+                                                                        <span key={tag} className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9.5px] font-medium">
+                                                                            {t(tag)}
+                                                                        </span>
+                                                                    ))}
+                                                                </div>
+                                                            )}
                                                         </div>
 
                                                         <div className="mt-2.5 flex items-center justify-between">
-                                                            {canCustomizeItem(item) ? (
+                                                            {!isAvailableNow ? (
+                                                                <span className="text-[10.5px] text-red-400 font-semibold">
+                                                                    {language === 'am' ? 'ከሰዓት ውጭ' : 'Outside hours'}
+                                                                </span>
+                                                            ) : canCustomizeItem(item) ? (
                                                                 <span className="text-[10.5px] text-[var(--accent)] font-medium">
                                                                     {t('Tap to customize')}
                                                                 </span>
@@ -1381,18 +1557,20 @@ export default function Home() {
                                                                 </span>
                                                             )}
                                                             <button
+                                                                disabled={!isAvailableNow}
                                                                 onClick={(e) => {
                                                                     e.stopPropagation();
+                                                                    if (!isAvailableNow) return;
                                                                     if (canCustomizeItem(item)) {
                                                                         handleOpenItemModal(item);
                                                                     } else {
                                                                         handleConfirmAddToCart(item, 1, 'N/A', 'N/A', null, []);
                                                                     }
                                                                 }}
-                                                                className="h-8 px-3 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[12px] font-semibold flex items-center gap-1 active:scale-95 transition-transform shadow-sm"
+                                                                className="h-8 px-3 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[12px] font-semibold flex items-center gap-1 active:scale-95 transition-transform shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                                                             >
                                                                 <i className="ph ph-shopping-bag text-[12px]"></i>
-                                                                <span>{t('Add')}</span>
+                                                                <span>{isAvailableNow ? t('Add') : t('Unavailable')}</span>
                                                             </button>
                                                         </div>
                                                     </div>
@@ -1406,6 +1584,7 @@ export default function Home() {
                                     <div className="mt-8 hidden sm:grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-4.5 pb-8">
                                         {filteredItems.map((item) => {
                                             const itemImg = (item as any).image_display || item.image_url || '/images/ethiopian_pizza_cafe_2.jpg';
+                                            const isAvailableNow = item.is_available_now !== false && item.is_available !== false;
                                             return (
                                                 <div
                                                     key={item.id}
@@ -1424,15 +1603,30 @@ export default function Home() {
                                                                 }}
                                                                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                                                             />
-                                                            {/* Signature Badge */}
-                                                            {item.is_signature && (
-                                                                <div className="absolute top-2.5 left-2.5">
+                                                            {/* Signature & Special Badges */}
+                                                            <div className="absolute top-2.5 left-2.5 flex flex-col gap-1 items-start">
+                                                                {item.is_signature && (
                                                                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-black/70 text-amber-300 backdrop-blur-md border border-amber-400/30 flex items-center gap-1 shadow-sm">
                                                                         <i className="ph ph-star text-[10px] text-amber-400"></i>
                                                                         <span>{t('Signature')}</span>
                                                                     </span>
-                                                                </div>
-                                                            )}
+                                                                )}
+                                                                {item.is_daily_special && (
+                                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500 text-black shadow-sm">
+                                                                        {t('Daily Special')}
+                                                                    </span>
+                                                                )}
+                                                                {item.is_popular && (
+                                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rose-500 text-white shadow-sm">
+                                                                        {t('Popular')}
+                                                                    </span>
+                                                                )}
+                                                                {item.is_new && (
+                                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-cyan-500 text-black shadow-sm">
+                                                                        {t('New')}
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                             {/* Category Badge */}
                                                             {item.category_name && (
                                                                 <div className="absolute top-2.5 right-2.5">
@@ -1456,23 +1650,54 @@ export default function Home() {
                                                             <p className="mt-1 text-[12.5px] leading-snug text-[var(--muted)] line-clamp-2">
                                                                 {tItemDescription(item.description)}
                                                             </p>
+                                                            {(item.available_from && item.available_until || (item.dietary_tags && item.dietary_tags.length > 0) || (item.allergens && item.allergens.length > 0)) && (
+                                                                <div className="mt-2 flex flex-wrap gap-1">
+                                                                    {item.available_from && item.available_until && (
+                                                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono border ${
+                                                                            isAvailableNow
+                                                                                ? 'bg-[var(--surface-2)] text-[var(--muted)] border-[var(--border)]'
+                                                                                : 'bg-red-500/15 text-red-400 border-red-500/30'
+                                                                        }`}>
+                                                                            {item.available_from.slice(0, 5)}–{item.available_until.slice(0, 5)}
+                                                                        </span>
+                                                                    )}
+                                                                    {(item.dietary_tags || []).slice(0, 3).map((tag) => (
+                                                                        <span key={tag} className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
+                                                                            {t(tag)}
+                                                                        </span>
+                                                                    ))}
+                                                                    {(item.allergens || []).length > 0 && (
+                                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/25">
+                                                                            {language === 'am' ? 'አለርጂ፦ ' : 'Allergens: '}{(item.allergens || []).slice(0, 2).map((a) => t(a)).join(', ')}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            )}
                                                         </div>
                                                     </div>
 
                                                     {/* Interactive Add to Cart button */}
                                                     <button
+                                                        disabled={!isAvailableNow}
                                                         onClick={(e) => {
                                                             e.stopPropagation();
+                                                            if (!isAvailableNow) return;
                                                             if (canCustomizeItem(item)) {
                                                                 handleOpenItemModal(item);
                                                             } else {
                                                                 handleConfirmAddToCart(item, 1, 'N/A', 'N/A', null, []);
                                                             }
                                                         }}
-                                                        className="mt-3.5 w-full h-9 rounded-full border border-[var(--border)] text-[12.5px] sm:text-[13px] font-semibold text-[var(--text)] group-hover:border-[var(--accent)] group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-contrast)] transition-all duration-200 flex items-center justify-center gap-1.5 shadow-sm"
+                                                        className="mt-3.5 w-full h-9 rounded-full border border-[var(--border)] text-[12.5px] sm:text-[13px] font-semibold text-[var(--text)] group-hover:border-[var(--accent)] group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-contrast)] transition-all duration-200 flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-45 disabled:cursor-not-allowed disabled:group-hover:bg-transparent disabled:group-hover:text-[var(--text)] disabled:group-hover:border-[var(--border)]"
                                                     >
                                                         <i className="ph ph-shopping-bag text-[14px]"></i>
-                                                        <span>{canCustomizeItem(item) ? t('Customize & Add') : t('Add to Cart')}</span>
+                                                        <span>
+                                                            {!isAvailableNow
+                                                                ? (language === 'am' ? 'አሁን አይገኝም' : 'Outside Time Window')
+                                                                : canCustomizeItem(item)
+                                                                    ? t('Customize & Add')
+                                                                    : t('Add to Cart')}
+                                                        </span>
                                                     </button>
                                                 </div>
                                             );
@@ -2019,6 +2244,13 @@ export default function Home() {
                         </div>
                         <div className="mt-14 pt-6 border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-3 text-[13.5px] text-[var(--muted)]">
                             <div className="flex flex-wrap items-center justify-center gap-4">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsGuideOpen(true)}
+                                    className="hover:text-[var(--accent)] transition-colors cursor-pointer"
+                                >
+                                    {language === 'am' ? 'ፈጣን መመሪያ' : 'Quick Guide'}
+                                </button>
                                 <Link href="/support" className="hover:text-[var(--accent)] transition-colors">
                                     {language === 'am' ? 'ድጋፍ' : 'Support'}
                                 </Link>
@@ -2144,6 +2376,7 @@ export default function Home() {
                 onRemoveItem={handleRemoveItem}
                 onClearCart={handleClearCart}
             />
+            <OnboardingModal forceOpen={isGuideOpen} onClose={() => setIsGuideOpen(false)} />
         </div>
     );
 }

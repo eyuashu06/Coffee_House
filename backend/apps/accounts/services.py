@@ -13,9 +13,9 @@ logger = logging.getLogger(__name__)
 User = get_user_model()
 
 
-def send_otp_sms(phone, otp_code, sender_id=None):
+def send_sms(phone, message_text, sender_id=None):
     """
-    Dispatches a 6-digit OTP verification SMS via a cascading multi-gateway engine:
+    Dispatches an SMS message via a cascading multi-gateway engine:
     1. TextBee (https://textbee.dev) - Sends via linked Android phone/SIM card.
     2. SMSEthiopia (https://smsethiopia.com) - Direct Ethiopian telecom gateway.
     3. eSMS Africa (https://sms.esmsafrica.io) - Secondary fallback aggregator.
@@ -34,8 +34,6 @@ def send_otp_sms(phone, otp_code, sender_id=None):
 
     # E.164 with '+' for TextBee / eSMS Africa (e.g. +251911234567)
     plus_phone = f"+{msisdn}"
-
-    message_text = f"Your Buna Hub verification code is: {otp_code}. Valid for 5 minutes."
 
     # 1. Primary: TextBee (https://textbee.dev) Android SIM Gateway
     textbee_key = getattr(settings, 'TEXTBEE_API_KEY', '').strip()
@@ -171,6 +169,82 @@ def send_otp_sms(phone, otp_code, sender_id=None):
     except Exception as exc:
         logger.error("eSMS Africa network exception for %s: %s", plus_phone, exc)
         return False, {'error': str(exc)}
+
+
+def send_otp_sms(phone, otp_code, sender_id=None):
+    """Dispatch a 6-digit OTP verification SMS."""
+    message_text = f"Your Buna Hub verification code is: {otp_code}. Valid for 5 minutes."
+    return send_sms(phone, message_text, sender_id=sender_id)
+
+
+def send_order_status_sms(order, status_code):
+    """Send customer SMS notification for key order status changes (SRS FR-N4)."""
+    if getattr(settings, 'TESTING', False):
+        return False, {'skipped': 'testing'}
+    phone = getattr(order, 'contact_phone', '') or ''
+    if not phone:
+        return False, {'error': 'No contact phone on order.'}
+
+    status_messages = {
+        'PLACED': f"Buna Hub: Payment confirmed for Order #{order.order_number}. Kitchen notified.",
+        'ACCEPTED': f"Buna Hub: Order #{order.order_number} accepted! Est. prep: {order.estimated_prep_minutes} min.",
+        'READY': f"Buna Hub: Order #{order.order_number} is READY!",
+        'OUT_FOR_DELIVERY': f"Buna Hub: Order #{order.order_number} is out for delivery.",
+        'COMPLETED': f"Buna Hub: Order #{order.order_number} completed. Thank you!",
+        'REJECTED': f"Buna Hub: Order #{order.order_number} could not be fulfilled. Please check your account.",
+    }
+    msg = status_messages.get(status_code)
+    if not msg:
+        return False, {'skipped': 'non_milestone_status'}
+    return send_sms(phone, msg)
+
+
+def send_web_push_for_user(user, title, body, url='/'):
+    """
+    Dispatch a Web Push notification to all active browser subscriptions for `user` (SRS FR-N3).
+
+    Safely no-ops when `pywebpush` or VAPID keys are not configured so order workflows
+    never fail in dev/CI.
+    """
+    if not user or getattr(settings, 'TESTING', False):
+        return 0
+    vapid_private = getattr(settings, 'VAPID_PRIVATE_KEY', '').strip()
+    vapid_claims_sub = getattr(settings, 'VAPID_CLAIMS_EMAIL', 'mailto:selam@bunahub.et').strip()
+    if not vapid_private:
+        return 0
+
+    try:
+        from pywebpush import webpush
+    except ImportError:
+        return 0
+
+    from .models import PushSubscription
+    subs = list(PushSubscription.objects.filter(user=user))
+    if not subs:
+        return 0
+
+    payload = json.dumps({'title': title, 'body': body, 'url': url})
+    sent_count = 0
+    for sub in subs:
+        try:
+            webpush(
+                subscription_info={
+                    'endpoint': sub.endpoint,
+                    'keys': {'p256dh': sub.p256dh, 'auth': sub.auth},
+                },
+                data=payload,
+                vapid_private_key=vapid_private,
+                vapid_claims={'sub': vapid_claims_sub},
+                timeout=5,
+            )
+            sent_count += 1
+        except Exception as exc:
+            err_str = str(exc)
+            if '404' in err_str or '410' in err_str:
+                sub.delete()
+            else:
+                logger.warning("Web push failed for sub %s: %s", sub.pk, err_str)
+    return sent_count
 
 
 

@@ -398,3 +398,69 @@ CSV_COLUMNS = [
     'customer', 'phone', 'zone', 'items',
     'subtotal_etb', 'delivery_fee_etb', 'total_etb', 'paid',
 ]
+
+
+def staff_shift_report(days=7, now=None):
+    """
+    Aggregate who handled which orders and payment approvals/refunds in a range (SRS §14).
+    """
+    from django.contrib.auth import get_user_model
+    from django.db.models import Max, Q
+    from apps.orders.models import OrderStatusHistory
+    from apps.payments.models import Payment
+
+    User = get_user_model()
+    start = range_start(days, now=now)
+    staff_users = User.objects.filter(
+        Q(role__in=['ADMIN', 'MANAGER']) | Q(is_staff=True) | Q(is_superuser=True)
+    ).order_by('username')
+
+    history_rows = (
+        OrderStatusHistory.objects.filter(timestamp__gte=start, changed_by__isnull=False)
+        .values('changed_by')
+        .annotate(
+            status_updates=Count('id'),
+            orders_handled=Count('order', distinct=True),
+            last_action=Max('timestamp'),
+        )
+    )
+    history_map = {row['changed_by']: row for row in history_rows}
+
+    approved_rows = (
+        Payment.objects.filter(approved_at__gte=start, approved_by__isnull=False)
+        .values('approved_by')
+        .annotate(count=Count('id'), last_action=Max('approved_at'))
+    )
+    approved_map = {row['approved_by']: row for row in approved_rows}
+
+    refunded_rows = (
+        Payment.objects.filter(refunded_at__gte=start, refunded_by__isnull=False)
+        .values('refunded_by')
+        .annotate(count=Count('id'), last_action=Max('refunded_at'))
+    )
+    refunded_map = {row['refunded_by']: row for row in refunded_rows}
+
+    shifts = []
+    for staff in staff_users:
+        h = history_map.get(staff.pk, {})
+        a = approved_map.get(staff.pk, {})
+        r = refunded_map.get(staff.pk, {})
+        candidates = [dt for dt in (h.get('last_action'), a.get('last_action'), r.get('last_action')) if dt]
+        last_activity = max(candidates).isoformat() if candidates else None
+        full_name = f"{staff.first_name} {staff.last_name}".strip() or staff.username
+        shifts.append({
+            'id': staff.pk,
+            'username': staff.username,
+            'full_name': full_name,
+            'role': staff.role,
+            'status_updates_count': int(h.get('status_updates') or 0),
+            'orders_handled_count': int(h.get('orders_handled') or 0),
+            'payments_approved_count': int(a.get('count') or 0),
+            'refunds_processed_count': int(r.get('count') or 0),
+            'last_activity_at': last_activity,
+        })
+    shifts.sort(
+        key=lambda s: (s['orders_handled_count'] + s['payments_approved_count'] + s['refunds_processed_count']),
+        reverse=True,
+    )
+    return {'range_days': days, 'shifts': shifts}

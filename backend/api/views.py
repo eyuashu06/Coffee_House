@@ -229,6 +229,34 @@ class AnalyticsAPIView(APIView):
             .order_by('-revenue')
         )
 
+        # Long-wait / stuck-order alerts for active paid orders (SRS FR-D12)
+        long_wait_orders = []
+        active_paid = AppOrder.objects.filter(
+            status__in=['PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY']
+        ).order_by('created_at')[:100]
+        for active_order in active_paid:
+            anchor = active_order.step_started_at or active_order.placed_at or active_order.created_at
+            elapsed_min = max(0, int((now - anchor).total_seconds() // 60))
+            if active_order.status == 'PREPARING':
+                threshold = max(10, int(active_order.estimated_prep_minutes or 20))
+            elif active_order.status == 'OUT_FOR_DELIVERY':
+                threshold = 30
+            elif active_order.status == 'READY':
+                threshold = 15
+            else:
+                threshold = 10
+            if elapsed_min >= threshold:
+                long_wait_orders.append({
+                    'id': active_order.id,
+                    'order_number': active_order.order_number,
+                    'status': active_order.status,
+                    'order_type': active_order.order_type,
+                    'contact_name': active_order.contact_name,
+                    'elapsed_minutes': elapsed_min,
+                    'threshold_minutes': threshold,
+                })
+        long_wait_orders.sort(key=lambda item: item['elapsed_minutes'], reverse=True)
+
         return Response({
             'generated_at': now.isoformat(),
             'daily_revenue': float(daily_revenue),
@@ -244,6 +272,8 @@ class AnalyticsAPIView(APIView):
             'live_orders_count': live_orders.count(),
             'in_kitchen_count': in_kitchen.count(),
             'awaiting_payment_count': awaiting_payment,
+            'long_wait_count': len(long_wait_orders),
+            'long_wait_orders': long_wait_orders[:15],
             'weekly': weekly,
             'monthly_series': monthly_series,
             'by_payment_method': [

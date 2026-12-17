@@ -3,11 +3,13 @@ import logging
 import os
 import re
 import time
+import uuid
 from decimal import Decimal
 
 import httpx
 from chapa import Chapa
 from django.conf import settings
+from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status, viewsets, permissions
@@ -236,11 +238,19 @@ class InitializePaymentView(APIView):
                  if order.payments.exists() else None},
                 status=status.HTTP_400_BAD_REQUEST)
 
+        if payment_method == 'cash':
+            from apps.orders.models import RestaurantSettings
+            if not RestaurantSettings.get_settings().allow_cash_on_delivery:
+                return Response(
+                    {'error': 'Cash on delivery is currently disabled. Please pay online via Chapa or mobile transfer.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         # Normalize phone into 251XXXXXXXXX format for Chapa API
         norm_phone = normalize_ethiopian_phone(raw_phone or order.contact_phone)
         clean_phone = norm_phone.replace('+', '') if norm_phone else ''
 
-        tx_ref = f"TX-ORD-{order.id}-{int(time.time())}"
+        tx_ref = f"TX-ORD-{order.id}-{int(time.time())}-{uuid.uuid4().hex[:6].upper()}"
         amount_etb = order.total_amount_etb
 
         # Check if there is already an active pending payment being verified
@@ -1110,6 +1120,87 @@ class RejectPaymentView(APIView):
             'message': f"Payment for Order #{payment.order.order_number} rejected.",
             'payment': PaymentSerializer(payment).data,
             'order_status': payment.order.status,
+        }, status=status.HTTP_200_OK)
+
+
+class RefundPaymentView(APIView):
+    """
+    Manager endpoint to mark a settled payment as REFUNDED with a recorded reason (SRS FR-P8).
+
+    Locked with ``transaction.atomic()`` + ``select_for_update()`` so concurrent refund
+    clicks cannot double-process the same payment.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, IsManager]
+
+    def post(self, request, pk):
+        reason = (request.data.get('reason') or '').strip()
+        if not reason:
+            return Response(
+                {'error': 'A refund reason is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            qs = Payment.objects.select_for_update().select_related('order')
+            if str(pk).isdigit():
+                payment = qs.filter(pk=int(pk)).first()
+                if not payment:
+                    payment = qs.filter(order_id=int(pk), status='SUCCESS').order_by('-created_at').first()
+            else:
+                payment = qs.filter(tx_ref=str(pk)).first()
+                if not payment:
+                    payment = qs.filter(order__order_number=str(pk), status='SUCCESS').order_by('-created_at').first()
+
+            if not payment:
+                return Response({'error': 'Payment transaction not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            if payment.status == 'REFUNDED':
+                return Response(
+                    {
+                        'error': f"Payment {payment.tx_ref} is already marked as refunded.",
+                        'payment': PaymentSerializer(payment).data,
+                        'order_status': payment.order.status,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if payment.status != 'SUCCESS':
+                return Response(
+                    {'error': 'Only successful payments can be marked as refunded.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            payment.mark_as_refunded(actor=request.user, reason=reason)
+
+            order = Order.objects.select_for_update().get(pk=payment.order_id)
+            from apps.orders.workflow import CLOSED_STATUSES
+            if order.status not in CLOSED_STATUSES:
+                order.status = 'CANCELLED'
+                order.rejection_reason = f"Refunded: {reason}"
+                order.step_started_at = payment.refunded_at
+                order.save(update_fields=['status', 'rejection_reason', 'step_started_at'])
+
+            OrderStatusHistory.objects.create(
+                order=order,
+                status=order.status,
+                changed_by=request.user,
+                notes=f"Payment refunded: {reason[:220]}",
+            )
+
+        bump_live_version('orders')
+        record_audit_event(
+            'payment.refunded',
+            actor=request.user,
+            target_type='Payment',
+            target_id=payment.tx_ref,
+            details={'order_number': payment.order.order_number, 'reason': reason[:250]},
+            request=request,
+        )
+        return Response({
+            'message': f"Payment for Order #{payment.order.order_number} marked as refunded.",
+            'payment': PaymentSerializer(payment).data,
+            'order_status': order.status,
         }, status=status.HTTP_200_OK)
 
 

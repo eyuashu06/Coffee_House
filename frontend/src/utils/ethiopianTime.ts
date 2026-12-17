@@ -73,11 +73,11 @@ export function formatEthiopianTime(
  *   (Fri - Sat opens at 1:00 morning / 7:00 AM EAT)
  */
 export function isWithinEthiopianOperatingHours(date: Date = new Date()): boolean {
-  // Convert time to East Africa Time (EAT = UTC+3, no DST)
-  const utc = date.getTime() + date.getTimezoneOffset() * 60000;
-  const eatTime = new Date(utc + 3600000 * 3);
-  const day = eatTime.getDay(); // 0 is Sunday, 5 is Friday, 6 is Saturday
-  const mins = eatTime.getHours() * 60 + eatTime.getMinutes();
+  // Convert instant directly to East Africa Time (EAT = UTC+3, no DST) without
+  // relying on the browser's local timezone or DST rules.
+  const eatTime = new Date(date.getTime() + 3 * 3600000);
+  const day = eatTime.getUTCDay(); // 0 is Sunday, 5 is Friday, 6 is Saturday
+  const mins = eatTime.getUTCHours() * 60 + eatTime.getUTCMinutes();
 
   if (day === 5 || day === 6) {
     // Friday & Saturday: 07:00 (1:00 morning) to 22:00 (4:00 night)

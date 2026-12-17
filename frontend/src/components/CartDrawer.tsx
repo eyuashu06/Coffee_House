@@ -143,9 +143,30 @@ export default function CartDrawer({
   const [deliveryZoneId, setDeliveryZoneId] = useState<number | ''>('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [tableNumber, setTableNumber] = useState('');
+  const [isScheduled, setIsScheduled] = useState(false);
+  const [scheduledFor, setScheduledFor] = useState('');
+  const [redeemPoints, setRedeemPoints] = useState(false);
+  const [taxRatePercent, setTaxRatePercent] = useState<number>(0);
+  const [minOrderEtb, setMinOrderEtb] = useState<number>(0);
+  const [maxItemsPerOrder, setMaxItemsPerOrder] = useState<number>(50);
+  const [busyMode, setBusyMode] = useState<boolean>(false);
+  const [busyExtraPrep, setBusyExtraPrep] = useState<number>(0);
+  const [isBusyPaused, setIsBusyPaused] = useState<boolean>(false);
   const [isClosedStore, setIsClosedStore] = useState(false);
+  const [holidayReason, setHolidayReason] = useState<string | null>(null);
   const [openingHours, setOpeningHours] = useState('');
   const [openingHoursAm, setOpeningHoursAm] = useState('');
+
+  // Auto-detect table QR deep link (?table=5) so dine-in table number prefills cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const qrTable = (params.get('table') || '').trim();
+    if (qrTable) {
+      setOrderType('DINE_IN');
+      setTableNumber(qrTable);
+    }
+  }, []);
 
   // Payment Modal State
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -166,6 +187,9 @@ export default function CartDrawer({
     (sum, item) => sum + lineUnitPrice(item) * item.quantity,
     0
   );
+  const totalCartQuantity = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const belowMinOrder = minOrderEtb > 0 && totalAmount < minOrderEtb;
+  const exceedsMaxItems = maxItemsPerOrder > 0 && totalCartQuantity > maxItemsPerOrder;
 
   const selectedZone = zones.find((zone) => zone.id === deliveryZoneId);
   const deliveryFee =
@@ -186,21 +210,26 @@ export default function CartDrawer({
     }
   }
   const discountAmount = bestPromo ? bestPromo.amount : 0;
-  const orderTotal = Math.max(0, totalAmount - discountAmount) + deliveryFee;
+  const afterPromo = Math.max(0, totalAmount - discountAmount);
+  const availableLoyaltyPoints = Math.max(0, Number(user?.loyalty_points || 0));
+  const pointsApplied = redeemPoints && availableLoyaltyPoints > 0 ? Math.min(availableLoyaltyPoints, Math.floor(afterPromo)) : 0;
+  const afterDiscounts = Math.max(0, afterPromo - pointsApplied);
+  const taxAmount = taxRatePercent > 0 ? Math.round((afterDiscounts * taxRatePercent / 100) * 100) / 100 : 0;
+  const orderTotal = afterDiscounts + taxAmount + deliveryFee;
 
   useEffect(() => {
     if (!isOpen) return;
     // Delivery zones and whether the cafe is taking orders both come from the backend:
     // the home page used to hardcode hours and address, which contradicted the database.
     let cancelled = false;
-    (async () => {
+    const refreshStoreAndZones = async (includeZones: boolean) => {
       try {
         const [zonesRes, venueRes] = await Promise.all([
-          apiFetch('/api/v1/delivery-zones/'),
-          apiFetch('/api/v1/restaurant-settings/'),
+          includeZones ? apiFetch('/api/v1/delivery-zones/') : Promise.resolve(null),
+          apiFetch('/api/v1/restaurant-settings/', { cache: 'no-store' }),
         ]);
         if (cancelled) return;
-        if (zonesRes.ok) {
+        if (zonesRes && zonesRes.ok) {
           const data = await zonesRes.json();
           setZones(Array.isArray(data) ? data : data.results || []);
         }
@@ -210,16 +239,32 @@ export default function CartDrawer({
             ? Boolean(venue.is_currently_open)
             : (venue.is_open !== false);
           setIsClosedStore(!storeAvailable);
+          setHolidayReason(venue.active_holiday_reason || null);
+          setTaxRatePercent(Number(venue.tax_rate_percent || 0));
+          setMinOrderEtb(Number(venue.min_order_etb || 0));
+          setMaxItemsPerOrder(Number(venue.max_items_per_order || 50));
+          setBusyMode(Boolean(venue.busy_mode));
+          setBusyExtraPrep(Number(venue.busy_extra_prep_minutes || 0));
+          setIsBusyPaused(Boolean(venue.is_busy_paused));
           setOpeningHours(venue.opening_hours || '');
           setOpeningHoursAm(venue.opening_hours_am || '');
         } else {
           setIsClosedStore(!isWithinEthiopianOperatingHours());
         }
       } catch {
-        // Zones are only needed for delivery; checkout still works without them.
+        if (!cancelled) {
+          setIsClosedStore(!isWithinEthiopianOperatingHours());
+        }
       }
-    })();
-    return () => { cancelled = true; };
+    };
+    void refreshStoreAndZones(true);
+    const timer = setInterval(() => {
+      void refreshStoreAndZones(false);
+    }, 60000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [isOpen]);
 
   const processOrderSubmission = async (
@@ -263,6 +308,12 @@ export default function CartDrawer({
     }
     if (normalizedCode) {
       payload.promo_code = normalizedCode;
+    }
+    if (isScheduled && scheduledFor) {
+      payload.scheduled_for = new Date(scheduledFor).toISOString();
+    }
+    if (pointsApplied > 0) {
+      payload.redeem_points = pointsApplied;
     }
 
     try {
@@ -442,8 +493,12 @@ export default function CartDrawer({
               <div className="px-5 py-3 bg-red-950/80 border-b border-red-500/40 text-red-200 text-xs leading-relaxed flex items-start gap-2">
                 <i className="ph ph-clock text-sm mt-0.5 shrink-0"></i>
                 <p>
-                  {t('We are closed right now and are not accepting orders.')}
-                  {displayHours ? ` ${t('Our opening hours:')} ${displayHours}` : ''}
+                  {holidayReason
+                    ? `${t('We are closed today')}: ${holidayReason}.`
+                    : isBusyPaused
+                    ? t('Our kitchen is temporarily paused due to high order volume. Please try again shortly.')
+                    : t('We are closed right now and are not accepting orders.')}
+                  {!holidayReason && !isBusyPaused && displayHours ? ` ${t('Our opening hours:')} ${displayHours}` : ''}
                 </p>
               </div>
             );
@@ -852,6 +907,80 @@ export default function CartDrawer({
                     />
                   </div>
                 )}
+
+                {/* Order Scheduling (SRS FR-C6) */}
+                <div className="p-3 rounded-xl bg-surface border border-[var(--border)] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] uppercase tracking-[0.08em] text-[var(--muted)] font-bold flex items-center gap-1.5">
+                      <i className="ph ph-clock text-sm text-[var(--accent)]"></i>
+                      {t('Timing', 'የትዕዛዝ ሰዓት')}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => { setIsScheduled(false); setScheduledFor(''); }}
+                        className={`h-6 px-2.5 rounded-full text-[10px] font-semibold border cursor-pointer ${
+                          !isScheduled
+                            ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)]'
+                            : 'bg-surface-2 text-[var(--muted)] border-[var(--border)]'
+                        }`}
+                      >
+                        {t('ASAP', 'አሁን')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsScheduled(true)}
+                        className={`h-6 px-2.5 rounded-full text-[10px] font-semibold border cursor-pointer ${
+                          isScheduled
+                            ? 'bg-[var(--accent)] text-[var(--accent-contrast)] border-[var(--accent)]'
+                            : 'bg-surface-2 text-[var(--muted)] border-[var(--border)]'
+                        }`}
+                      >
+                        {t('Schedule', 'ለበኋላ አስይዝ')}
+                      </button>
+                    </div>
+                  </div>
+                  {isScheduled && (
+                    <div className="space-y-1">
+                      <input
+                        type="datetime-local"
+                        value={scheduledFor}
+                        onChange={(e) => setScheduledFor(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-[var(--border)] text-[var(--text)] text-xs focus:border-[var(--accent)] focus:outline-none"
+                      />
+                      <p className="text-[10px] text-[var(--muted)]">
+                        {t('Choose a time at least 15 minutes ahead within operating hours.', 'ከ15 ደቂቃ በኋላ እና በሥራ ሰዓት ውስጥ ያለ ጊዜ ይምረጡ።')}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Loyalty Points Redemption (SRS §14) */}
+                {user && availableLoyaltyPoints > 0 && (
+                  <label className="p-3 rounded-xl bg-surface border border-[var(--border)] flex items-center justify-between gap-2 cursor-pointer">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[var(--text)] flex items-center gap-1.5">
+                        <i className="ph ph-star text-[var(--gold)]"></i>
+                        <span>{t('Redeem Loyalty Points', 'የታማኝነት ነጥቦችን ይጠቀሙ')}</span>
+                      </p>
+                      <p className="text-[10px] text-[var(--muted)]">
+                        {availableLoyaltyPoints} {t('pts available (1 pt = 1 ETB)', 'ነጥቦች አሉ (1 ነጥብ = 1 ብር)')}
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={redeemPoints}
+                      onChange={(e) => setRedeemPoints(e.target.checked)}
+                      className="w-4 h-4 rounded text-[var(--accent)] cursor-pointer"
+                    />
+                  </label>
+                )}
+
+                {isClosedStore && holidayReason && (
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-400">
+                    {t('Closed today:', 'ዛሬ ዝግ ነው፦')} {holidayReason}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -896,6 +1025,18 @@ export default function CartDrawer({
                     <span>-{birr} {discountAmount.toFixed(2)}</span>
                   </div>
                 )}
+                {pointsApplied > 0 && (
+                  <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
+                    <span>{t('Loyalty Points', 'የታማኝነት ነጥቦች')} (-{pointsApplied}):</span>
+                    <span>-{birr} {pointsApplied.toFixed(2)}</span>
+                  </div>
+                )}
+                {taxAmount > 0 && (
+                  <div className="flex items-center justify-between text-[var(--muted)]">
+                    <span>{t('Tax / VAT')} ({taxRatePercent}%):</span>
+                    <span>{birr} {taxAmount.toFixed(2)}</span>
+                  </div>
+                )}
                 {deliveryFee > 0 && (
                   <div className="flex items-center justify-between text-[var(--muted)]">
                     <span>{t('Delivery')}:</span>
@@ -908,9 +1049,36 @@ export default function CartDrawer({
                 </div>
               </div>
 
+              {busyMode && !isBusyPaused && busyExtraPrep > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11.5px] text-amber-300 flex items-center gap-2">
+                  <i className="ph ph-hourglass-high text-base shrink-0"></i>
+                  <span>
+                    {language === 'am'
+                      ? `አሁን ካፌው በሥራ ላይ ስለሆነ የዝግጅት ጊዜው +${busyExtraPrep} ደቂቃ ተጨምሯል።`
+                      : `Busy kitchen hours: +${busyExtraPrep} min preparation buffer is currently applied.`}
+                  </span>
+                </div>
+              )}
+
+              {belowMinOrder && (
+                <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-[11.5px] text-red-300">
+                  {language === 'am'
+                    ? `ዝቅተኛው የትዕዛዝ መጠን ${minOrderEtb.toFixed(2)} ብር ነው።`
+                    : `Minimum order subtotal is ${minOrderEtb.toFixed(2)} ETB.`}
+                </div>
+              )}
+
+              {exceedsMaxItems && (
+                <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-[11.5px] text-red-300">
+                  {language === 'am'
+                    ? `በአንድ ትዕዛዝ ከ${maxItemsPerOrder} በላይ እቃዎች መያዝ አይቻልም።`
+                    : `Maximum ${maxItemsPerOrder} total items allowed per order (currently ${totalCartQuantity}).`}
+                </div>
+              )}
+
               <button
                 onClick={handleCheckoutClick}
-                disabled={isSubmitting || isSendingOtp || isClosedStore || !fulfillmentReady}
+                disabled={isSubmitting || isSendingOtp || isClosedStore || !fulfillmentReady || belowMinOrder || exceedsMaxItems}
                 className="w-full py-3.5 px-6 rounded-full bg-[var(--accent)] hover:brightness-110 text-[var(--accent-contrast)] font-bold text-sm uppercase tracking-wider shadow-lg flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 <span>

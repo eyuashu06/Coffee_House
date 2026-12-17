@@ -11,11 +11,12 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 
-from .models import Order, DeliveryZone, RestaurantSettings, OrderStatusHistory
+from .models import Order, DeliveryZone, RestaurantSettings, OrderStatusHistory, HolidayClosure
 from .serializers import (
     OrderSerializer,
     DeliveryZoneSerializer,
     RestaurantSettingsSerializer,
+    HolidayClosureSerializer,
 )
 from apps.payments.models import Payment
 from .workflow import assert_transition, InvalidTransition
@@ -59,9 +60,18 @@ class OrderViewSet(viewsets.ModelViewSet):
         # refuses; without this the checkout button still created them.
         venue = RestaurantSettings.get_settings()
         if not venue.is_currently_open:
+            holiday = venue.active_holiday_closure()
+            if holiday:
+                msg = f"We are closed today ({holiday.reason})."
+            elif venue.busy_mode and venue.busy_pause_orders:
+                msg = 'Our kitchen is temporarily paused due to high order volume. Please try again in a few minutes.'
+            else:
+                msg = (
+                    'We are closed right now and are not accepting orders. '
+                    'Our opening hours are ' + venue.effective_opening_hours
+                )
             return Response(
-                {'error': 'We are closed right now and are not accepting orders. '
-                          'Our opening hours are ' + venue.effective_opening_hours},
+                {'error': msg},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
 
@@ -111,12 +121,12 @@ class OrderViewSet(viewsets.ModelViewSet):
         if not user or not user.is_authenticated:
             return Order.objects.none()
 
-        # Auto-advance active orders whose prep time has elapsed
+        # Auto-advance active orders whose prep time has elapsed (only on read queries, never on state-changing actions)
         try:
             from django.conf import settings
             from apps.orders.lifecycle import advance_active_orders
             is_testing = getattr(settings, 'TESTING', False)
-            if not is_testing or not user.is_manager_or_admin():
+            if self.action in ('list', 'retrieve') and (not is_testing or not user.is_manager_or_admin()):
                 active_qs = Order.objects.filter(
                     status__in=['PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY']
                 )
@@ -135,7 +145,7 @@ class OrderViewSet(viewsets.ModelViewSet):
         # than issuing one query per order.
         payment_prefetch = Prefetch(
             'payments',
-            queryset=Payment.objects.select_related('approved_by').order_by('-created_at'),
+            queryset=Payment.objects.select_related('approved_by', 'refunded_by').order_by('-created_at'),
         )
         queryset = (
             queryset.prefetch_related('items__add_ons', payment_prefetch)
@@ -390,9 +400,18 @@ class OrderViewSet(viewsets.ModelViewSet):
         """
         venue = RestaurantSettings.get_settings()
         if not venue.is_currently_open:
+            holiday = venue.active_holiday_closure()
+            if holiday:
+                msg = f"We are closed today ({holiday.reason})."
+            elif venue.busy_mode and venue.busy_pause_orders:
+                msg = 'Our kitchen is temporarily paused due to high order volume. Please try again in a few minutes.'
+            else:
+                msg = (
+                    'We are closed right now and are not accepting orders. '
+                    'Our opening hours are ' + venue.effective_opening_hours
+                )
             return Response(
-                {'error': 'We are closed right now and are not accepting orders. '
-                          'Our opening hours are ' + venue.effective_opening_hours},
+                {'error': msg},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
 
@@ -413,6 +432,16 @@ class OrderViewSet(viewsets.ModelViewSet):
         order_number = f"ORD-{today_str}-{unique_suffix}"
 
         with transaction.atomic():
+            tax_rate = venue.tax_rate_percent or 0
+            from decimal import Decimal
+            subtotal = Decimal(str(original_order.subtotal_etb))
+            delivery_fee = Decimal(str(original_order.delivery_fee_etb or '0.00'))
+            tax_rate_dec = Decimal(str(tax_rate))
+            tax_etb = (
+                (subtotal * tax_rate_dec / Decimal('100')).quantize(Decimal('0.01'))
+                if tax_rate_dec > Decimal('0.00')
+                else Decimal('0.00')
+            )
             new_order = Order.objects.create(
                 order_number=order_number,
                 customer=request.user,
@@ -424,9 +453,11 @@ class OrderViewSet(viewsets.ModelViewSet):
                 contact_phone=original_order.contact_phone or getattr(request.user, 'phone', ''),
                 notes=original_order.notes,
                 status='PENDING_PAYMENT',
-                subtotal_etb=original_order.subtotal_etb,
-                delivery_fee_etb=original_order.delivery_fee_etb,
-                total_amount_etb=original_order.total_amount_etb,
+                subtotal_etb=subtotal,
+                tax_rate_percent=tax_rate_dec,
+                tax_etb=tax_etb,
+                delivery_fee_etb=delivery_fee,
+                total_amount_etb=subtotal + tax_etb + delivery_fee,
             )
 
             for item in original_order.items.all():
@@ -461,11 +492,124 @@ class OrderViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED
         )
 
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    def rate(self, request, pk=None):
+        """Submit a 1-5 rating and feedback after an order completes (SRS FR-O9)."""
+        order = self.get_object()
+        if not request.user.is_manager_or_admin() and order.customer != request.user:
+            return Response(
+                {'error': 'You do not have permission to rate this order.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if order.status != 'COMPLETED':
+            return Response(
+                {'error': 'You can only rate an order after it has been completed.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-class DeliveryZoneViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = DeliveryZone.objects.filter(is_active=True).order_by('id')
+        raw_rating = request.data.get('rating')
+        try:
+            rating = int(raw_rating)
+        except (TypeError, ValueError):
+            return Response({'rating': ['Please choose a star rating from 1 to 5.']}, status=status.HTTP_400_BAD_REQUEST)
+        if rating < 1 or rating > 5:
+            return Response({'rating': ['Rating must be between 1 and 5.']}, status=status.HTTP_400_BAD_REQUEST)
+
+        feedback = (request.data.get('feedback') or '').strip()[:1000]
+        order.rating = rating
+        order.feedback = feedback
+        order.rated_at = timezone.now()
+        order.save(update_fields=['rating', 'feedback', 'rated_at'])
+        bump_live_version('orders')
+        return Response(
+            OrderSerializer(order, context={'request': request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class HolidayClosureViewSet(viewsets.ModelViewSet):
+    """Manage custom holiday / closed dates (SRS §14)."""
+
+    queryset = HolidayClosure.objects.all().order_by('date')
+    serializer_class = HolidayClosureSerializer
+
+    def get_permissions(self):
+        if self.request.method in permissions.SAFE_METHODS:
+            return [permissions.AllowAny()]
+        return [IsManager()]
+
+    def perform_create(self, serializer):
+        serializer.save()
+        bump_live_version('menu')
+
+    def perform_update(self, serializer):
+        serializer.save()
+        bump_live_version('menu')
+
+    def perform_destroy(self, instance):
+        instance.delete()
+        bump_live_version('menu')
+
+
+class DeliveryZoneViewSet(viewsets.ModelViewSet):
+    """
+    Public read access for active checkout delivery zones; full CRUD for managers/admins (SRS FR-D6).
+    """
     serializer_class = DeliveryZoneSerializer
-    permission_classes = [permissions.AllowAny]
+
+    def get_permissions(self):
+        if self.action in ['create', 'update', 'partial_update', 'destroy']:
+            return [IsManager()]
+        return [permissions.AllowAny()]
+
+    def get_queryset(self):
+        user = getattr(self.request, 'user', None)
+        is_mgr = bool(user and user.is_authenticated and user.is_manager_or_admin())
+        if is_mgr and (self.request.query_params.get('all') == 'true' or self.action != 'list'):
+            return DeliveryZone.objects.all().order_by('id')
+        return DeliveryZone.objects.filter(is_active=True).order_by('id')
+
+    def perform_create(self, serializer):
+        instance = serializer.save()
+        bump_live_version('menu')
+        record_audit_event(
+            'delivery_zone.created',
+            actor=self.request.user,
+            target_type='DeliveryZone',
+            target_id=instance.pk,
+            details={'name': instance.name, 'delivery_fee_etb': str(instance.delivery_fee_etb)},
+            request=self.request,
+        )
+
+    def perform_update(self, serializer):
+        instance = serializer.save()
+        bump_live_version('menu')
+        record_audit_event(
+            'delivery_zone.updated',
+            actor=self.request.user,
+            target_type='DeliveryZone',
+            target_id=instance.pk,
+            details={
+                'name': instance.name,
+                'delivery_fee_etb': str(instance.delivery_fee_etb),
+                'is_active': instance.is_active,
+            },
+            request=self.request,
+        )
+
+    def perform_destroy(self, instance):
+        zone_id = instance.pk
+        zone_name = instance.name
+        super().perform_destroy(instance)
+        bump_live_version('menu')
+        record_audit_event(
+            'delivery_zone.deleted',
+            actor=self.request.user,
+            target_type='DeliveryZone',
+            target_id=zone_id,
+            details={'name': zone_name},
+            request=self.request,
+        )
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -478,7 +622,11 @@ class RestaurantSettingsView(APIView):
 
     def get(self, request):
         settings_obj = RestaurantSettings.get_settings()
-        return Response(RestaurantSettingsSerializer(settings_obj).data, status=status.HTTP_200_OK)
+        return Response(
+            RestaurantSettingsSerializer(settings_obj).data,
+            status=status.HTTP_200_OK,
+            headers={'Cache-Control': 'no-store'},
+        )
 
     def patch(self, request):
         # AnonymousUser has no is_manager_or_admin(). `not request.user` is False for
@@ -498,17 +646,31 @@ class RestaurantSettingsView(APIView):
 
         settings_obj = RestaurantSettings.get_settings()
         data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
-        # When manager explicitly opens or closes the store:
-        # If manager sets is_open=True, disable auto_schedule so store stays open even past operating hours
-        if 'is_open' in data and 'auto_schedule' not in data:
+        within_hours = settings_obj.is_store_within_operating_hours()
+        save_kwargs = {}
+
+        if 'is_open' in data:
             if data['is_open'] is True:
-                data['auto_schedule'] = False
+                if within_hours:
+                    # Opening during regular hours keeps auto_schedule enabled so closing time still applies.
+                    data['auto_schedule'] = True
+                    save_kwargs['manual_override_until'] = None
+                else:
+                    # Opening outside hours only overrides until the next scheduled opening window.
+                    data['auto_schedule'] = False
+                    save_kwargs['manual_override_until'] = settings_obj.next_opening_datetime()
             elif data['is_open'] is False:
                 data['auto_schedule'] = True
+                save_kwargs['manual_override_until'] = settings_obj.next_opening_datetime()
+        elif 'auto_schedule' in data:
+            if data['auto_schedule'] is True:
+                save_kwargs['manual_override_until'] = None
+            elif data['auto_schedule'] is False and not within_hours:
+                save_kwargs['manual_override_until'] = settings_obj.next_opening_datetime()
 
         serializer = RestaurantSettingsSerializer(settings_obj, data=data, partial=True)
         if serializer.is_valid():
-            serializer.save()
+            serializer.save(**save_kwargs)
             bump_live_version('menu')
             record_audit_event(
                 'restaurant_settings.updated',

@@ -62,6 +62,8 @@ class Command(BaseCommand):
         # ─────────────────────────────────────────────
         settings, _ = RestaurantSettings.objects.get_or_create(id=1)
         settings.is_open = True
+        settings.auto_schedule = True
+        settings.manual_override_until = None
         settings.opening_hours = 'Mon - Thu: 7:00 AM – 9:00 PM, Fri - Sat: 7:00 AM – 10:00 PM, Sun: 8:00 AM – 9:00 PM'
         settings.default_prep_minutes = 20
         settings.contact_phone = '+251911223344'

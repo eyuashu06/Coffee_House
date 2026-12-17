@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
@@ -639,4 +640,297 @@ class PhoneLoginTests(TestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertTrue(res.data['success'])
         self.assertIn('debug_otp', res.data)
+
+
+class StaffManagementAPITests(TestCase):
+    """Admin-only staff account CRUD & RBAC tests (SRS FR-D10)."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            username='staffadmin',
+            email='staffadmin@coffeereceipts.com',
+            phone='+251911000101',
+            password='Password123!',
+            role='ADMIN',
+            is_staff=True,
+        )
+        self.manager = User.objects.create_user(
+            username='staffmgr',
+            email='staffmgr@coffeereceipts.com',
+            phone='+251911000102',
+            password='Password123!',
+            role='MANAGER',
+            is_staff=True,
+        )
+        self.customer = User.objects.create_user(
+            username='regularcust',
+            email='regularcust@coffeereceipts.com',
+            phone='+251911000103',
+            password='Password123!',
+            role='CUSTOMER',
+        )
+
+    def test_anonymous_and_non_admin_cannot_access_staff_endpoints(self):
+        self.assertEqual(self.client.get('/api/v1/staff/').status_code, status.HTTP_401_UNAUTHORIZED)
+
+        for non_admin in (self.customer, self.manager):
+            self.client.force_authenticate(user=non_admin)
+            self.assertEqual(self.client.get('/api/v1/staff/').status_code, status.HTTP_403_FORBIDDEN)
+            self.assertEqual(
+                self.client.post('/api/v1/staff/', {
+                    'email': 'newbarista@coffeereceipts.com',
+                    'password': 'Password123!',
+                    'role': 'MANAGER',
+                }, format='json').status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+            self.assertEqual(
+                self.client.patch(f'/api/v1/staff/{self.manager.pk}/', {'role': 'ADMIN'}, format='json').status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+            self.assertEqual(
+                self.client.delete(f'/api/v1/staff/{self.manager.pk}/').status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+    def test_admin_staff_crud_and_login_with_created_account(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # List defaults to staff only (admin + manager, not customer)
+        list_res = self.client.get('/api/v1/staff/')
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        emails = {row['email'] for row in list_res.data['results']}
+        self.assertIn('staffadmin@coffeereceipts.com', emails)
+        self.assertIn('staffmgr@coffeereceipts.com', emails)
+        self.assertNotIn('regularcust@coffeereceipts.com', emails)
+
+        # Create a new manager without explicit username (auto-derived)
+        create_res = self.client.post('/api/v1/staff/', {
+            'email': 'barista.lead@bunahub.pro.et',
+            'phone': '0911000104',
+            'first_name': 'Selam',
+            'last_name': 'Tadesse',
+            'role': 'MANAGER',
+            'password': 'StaffPassword123!',
+        }, format='json')
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(create_res.data['role'], 'MANAGER')
+        self.assertTrue(create_res.data['is_staff'])
+        self.assertEqual(create_res.data['phone'], '+251911000104')
+        self.assertNotIn('password', create_res.data)
+        created_id = create_res.data['id']
+
+        # Newly created staff member can sign in via email
+        anon_client = APIClient()
+        login_res = anon_client.post('/api/v1/auth/login/', {
+            'email': 'barista.lead@bunahub.pro.et',
+            'password': 'StaffPassword123!',
+        }, format='json')
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(login_res.data['user']['role'], 'MANAGER')
+
+        # Promote to ADMIN and deactivate, then reactivate
+        patch_res = self.client.patch(f'/api/v1/staff/{created_id}/', {
+            'role': 'ADMIN',
+            'is_active': False,
+        }, format='json')
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data['role'], 'ADMIN')
+        self.assertFalse(patch_res.data['is_active'])
+
+        # Delete the created staff member
+        del_res = self.client.delete(f'/api/v1/staff/{created_id}/')
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(User.objects.filter(pk=created_id).exists())
+
+    def test_admin_cannot_lock_out_self_or_last_admin(self):
+        self.client.force_authenticate(user=self.admin)
+
+        res_demote = self.client.patch(
+            f'/api/v1/staff/{self.admin.pk}/',
+            {'role': 'MANAGER'},
+            format='json',
+        )
+        self.assertEqual(res_demote.status_code, status.HTTP_400_BAD_REQUEST)
+
+        res_deactivate = self.client.patch(
+            f'/api/v1/staff/{self.admin.pk}/',
+            {'is_active': False},
+            format='json',
+        )
+        self.assertEqual(res_deactivate.status_code, status.HTTP_400_BAD_REQUEST)
+
+        res_delete = self.client.delete(f'/api/v1/staff/{self.admin.pk}/')
+        self.assertEqual(res_delete.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Even another admin cannot deactivate the last active admin if only one remains
+        other_admin = User.objects.create_user(
+            username='tempadmin',
+            email='tempadmin@coffeereceipts.com',
+            password='Password123!',
+            role='ADMIN',
+            is_staff=True,
+            is_active=False,
+        )
+        # Deactivating self fails; deleting inactive other_admin succeeds
+        self.assertEqual(self.client.delete(f'/api/v1/staff/{other_admin.pk}/').status_code, status.HTTP_204_NO_CONTENT)
+
+
+@override_settings(REQUIRE_EMAIL_MX=False)
+class CustomerDirectoryAndPushAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            username='loyal_cust',
+            email='loyalcust@coffeereceipts.com',
+            phone='+251911334455',
+            password='Password123!',
+            role='CUSTOMER',
+            loyalty_points=45,
+        )
+        self.manager = User.objects.create_user(
+            username='dir_manager',
+            email='dirmanager@coffeereceipts.com',
+            password='Password123!',
+            role='MANAGER',
+            is_staff=True,
+        )
+
+    def test_customer_directory_and_history_endpoints(self):
+        from decimal import Decimal
+        from apps.orders.models import Order
+        from apps.payments.models import Payment
+
+        order = Order.objects.create(
+            order_number='ORD-DIR-01',
+            customer=self.customer,
+            order_type='PICKUP',
+            contact_name='Loyal Cust',
+            contact_phone='+251911334455',
+            subtotal_etb=Decimal('320.00'),
+            total_amount_etb=Decimal('320.00'),
+            status='COMPLETED',
+        )
+        Payment.objects.create(
+            order=order,
+            tx_ref='TX-DIR-01',
+            payment_method='cash',
+            amount_etb=Decimal('320.00'),
+            status='SUCCESS',
+        )
+
+        # Customer cannot access manager directory
+        self.client.force_authenticate(self.customer)
+        self.assertEqual(self.client.get('/api/v1/customers/').status_code, status.HTTP_403_FORBIDDEN)
+
+        # Manager gets aggregated stats and per-customer orders
+        self.client.force_authenticate(self.manager)
+        list_res = self.client.get('/api/v1/customers/?search=loyal')
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        row = next((c for c in list_res.data['results'] if c['id'] == self.customer.id), None)
+        self.assertIsNotNone(row)
+        self.assertEqual(row['loyalty_points'], 45)
+        self.assertEqual(row['orders_count'], 1)
+        self.assertEqual(row['paid_orders_count'], 1)
+
+        hist_res = self.client.get(f'/api/v1/customers/{self.customer.id}/orders/')
+        self.assertEqual(hist_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(hist_res.data['orders']), 1)
+        self.assertEqual(hist_res.data['orders'][0]['order_number'], 'ORD-DIR-01')
+
+    def test_web_push_subscription_lifecycle(self):
+        from apps.accounts.models import PushSubscription
+
+        vapid_res = self.client.get('/api/v1/push/vapid-public-key/')
+        self.assertEqual(vapid_res.status_code, status.HTTP_200_OK)
+        self.assertIn('configured', vapid_res.data)
+
+        self.client.force_authenticate(self.customer)
+        sub_res = self.client.post('/api/v1/push/subscribe/', {
+            'endpoint': 'https://push.example.com/sub/abc123',
+            'keys': {'p256dh': 'key1', 'auth': 'auth1'},
+        }, format='json')
+        self.assertEqual(sub_res.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(PushSubscription.objects.filter(endpoint='https://push.example.com/sub/abc123').exists())
+
+        unsub_res = self.client.post('/api/v1/push/unsubscribe/', {
+            'endpoint': 'https://push.example.com/sub/abc123',
+        }, format='json')
+        self.assertEqual(unsub_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(PushSubscription.objects.filter(endpoint='https://push.example.com/sub/abc123').exists())
+
+
+class AccountSelfDeletionTests(TestCase):
+    """Verify SRS §12 customer self-service account deletion & PII anonymization."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            username='delcust',
+            email='delcust@bunahub.et',
+            password='Password123!',
+            role='CUSTOMER',
+            first_name='Abebe',
+            last_name='Kebede',
+            phone='+251911665544',
+            loyalty_points=40,
+        )
+        self.manager = User.objects.create_user(
+            username='delmgr',
+            email='delmgr@bunahub.et',
+            password='Password123!',
+            role='MANAGER',
+            is_staff=True,
+        )
+
+    def test_customer_can_delete_account_preserving_order_history(self):
+        from apps.accounts.models import Address
+        from apps.orders.models import Order
+
+        Address.objects.create(
+            user=self.customer,
+            street_address='Bole Road 12',
+            subcity_or_zone='Bole',
+            is_default=True,
+        )
+        order = Order.objects.create(
+            order_number='ORD-DEL-1',
+            customer=self.customer,
+            contact_name='Abebe Kebede',
+            contact_phone='+251911665544',
+            subtotal_etb=Decimal('150.00'),
+            total_amount_etb=Decimal('150.00'),
+            status='COMPLETED',
+        )
+
+        # Wrong password rejected
+        self.client.force_authenticate(self.customer)
+        bad_pw = self.client.post('/api/v1/auth/delete-account/', {'password': 'WrongPassword'}, format='json')
+        self.assertEqual(bad_pw.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Correct password anonymizes PII, deletes addresses, preserves Order row
+        ok = self.client.post('/api/v1/auth/delete-account/', {'password': 'Password123!'}, format='json')
+        self.assertEqual(ok.status_code, status.HTTP_200_OK)
+        self.assertTrue(ok.data['deleted'])
+
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.is_active)
+        self.assertEqual(self.customer.phone, '')
+        self.assertTrue(self.customer.email.endswith('@deleted.invalid'))
+        self.assertEqual(self.customer.loyalty_points, 0)
+        self.assertFalse(Address.objects.filter(user=self.customer).exists())
+
+        order.refresh_from_db()
+        self.assertIsNone(order.customer)
+        self.assertEqual(order.order_number, 'ORD-DEL-1')
+
+    def test_manager_cannot_self_delete_via_customer_endpoint(self):
+        self.client.force_authenticate(self.manager)
+        res = self.client.delete('/api/v1/auth/me/', {'password': 'Password123!'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.manager.refresh_from_db()
+        self.assertTrue(self.manager.is_active)
+
+
 

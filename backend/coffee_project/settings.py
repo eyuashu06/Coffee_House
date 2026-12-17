@@ -385,7 +385,11 @@ def _configure_sqlite_wal(sender, connection, **kwargs):
 # scaling across multiple backend nodes so catalog cache and ScopedThrottle state
 # are shared). Falls back to LocMemCache in single-node dev and test runs.
 import sys as _sys_cache
-_TESTING_EARLY = 'test' in _sys_cache.argv or any('test' in arg for arg in _sys_cache.argv)
+_TESTING_EARLY = (
+    'test' in _sys_cache.argv
+    or 'pytest' in _sys_cache.modules
+    or any(os.path.basename(arg) == 'pytest' for arg in _sys_cache.argv)
+)
 REDIS_URL = os.environ.get('REDIS_URL', '').strip()
 
 if REDIS_URL and not _TESTING_EARLY:
@@ -680,7 +684,7 @@ except Exception:
     pass
 
 import sys
-TESTING = 'test' in sys.argv or any('test' in arg for arg in sys.argv)
+TESTING = _TESTING_EARLY
 
 # Email configuration for OTP & transactional delivery (Gmail SMTP when configured)
 GMAIL_USER = os.environ.get('GMAIL_USER', '').strip()
@@ -704,6 +708,11 @@ DEFAULT_FROM_EMAIL = os.environ.get(
     f"Coffee House <{GMAIL_USER or 'noreply@bunahub.local'}>",
 )
 SERVER_EMAIL = GMAIL_USER or 'noreply@bunahub.local'
+
+# Optional Web Push VAPID keys for PWA push notifications (SRS FR-N3)
+VAPID_PUBLIC_KEY = os.environ.get('VAPID_PUBLIC_KEY', '').strip()
+VAPID_PRIVATE_KEY = os.environ.get('VAPID_PRIVATE_KEY', '').strip()
+VAPID_CLAIMS_EMAIL = os.environ.get('VAPID_CLAIMS_EMAIL', 'mailto:selam@bunahub.et').strip()
 
 # Structured logging (including buna_hub.audit JSON trail for SRS FR-D11 / NFR-11)
 LOGGING = {

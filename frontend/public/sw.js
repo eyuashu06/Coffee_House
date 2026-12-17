@@ -1,9 +1,10 @@
 // Service Worker for Coffee House PWA
 //
 // Bump this whenever a deploy changes the app.
-const CACHE_NAME = 'coffee-house-cache-v9';
+const CACHE_NAME = 'coffee-house-cache-v11';
 const ASSETS_TO_CACHE = [
   '/',
+  '/offline.html',
   '/manifest.json',
   '/favicon.ico',
   '/icon-192.png',
@@ -89,7 +90,12 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match('/').then((cached) => cached || new Response('Offline', { status: 503 })))
+        .catch(async () => {
+          const cachedRoot = await caches.match('/');
+          if (cachedRoot) return cachedRoot;
+          const offlinePage = await caches.match('/offline.html');
+          return offlinePage || new Response('Offline', { status: 503 });
+        })
     );
     return;
   }
@@ -110,6 +116,49 @@ self.addEventListener('fetch', (event) => {
           // Gracefully handle network fetch failures without throwing uncaught promise rejections
           return new Response('', { status: 408, statusText: 'Request timed out or offline' });
         });
+    })
+  );
+});
+
+// Browser / PWA Push Notification handlers (SRS FR-N3)
+self.addEventListener('push', (event) => {
+  let payload = { title: 'Coffee House', body: 'You have an order update.', url: '/account?tab=orders' };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    }
+  } catch {
+    if (event.data) {
+      payload.body = event.data.text();
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      data: { url: payload.url || '/account?tab=orders' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) {
+          client.navigate(targetUrl);
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
     })
   );
 });

@@ -10,7 +10,7 @@ import LanguageToggle from '../../components/LanguageToggle';
 import ProfileDropdown from '../../components/ProfileDropdown';
 import { apiFetch } from '../../lib/api';
 import { useLanguage } from '../../context/LanguageContext';
-import { formatDateTimeForLanguage, formatOpeningHoursDisplay, formatTimeForLanguage } from '../../utils/ethiopianTime';
+import { formatDateForLanguage, formatDateTimeForLanguage, formatOpeningHoursDisplay, formatTimeForLanguage } from '../../utils/ethiopianTime';
 import { formatOrderType } from '../../utils/translations';
 
 import EthiopianPhoneInput from '../../components/EthiopianPhoneInput';
@@ -24,6 +24,8 @@ import {
 } from '../../context/CafeContext';
 import AssistantChat from '../../components/AssistantChat';
 import { useBodyScrollLock } from '../../utils/useBodyScrollLock';
+import { isPushSupported, subscribeToWebPush, unsubscribeFromWebPush } from '../../lib/pushNotifications';
+import { generateQrMatrix, qrMatrixToSvgPath } from '../../utils/qrSvg';
 
 interface OrderItem {
   id: number;
@@ -48,16 +50,28 @@ interface Order {
   contact_phone: string;
   delivery_address: string;
   special_instructions?: string;
+  subtotal_etb?: string;
+  discount_etb?: string;
+  promo_title?: string;
+  tax_rate_percent?: string;
+  tax_etb?: string;
+  delivery_fee_etb?: string;
   total_amount_etb: string;
   status: string;
   created_at: string;
   /** Committed prep time; the panel offers an editor once an order is accepted. */
   estimated_prep_minutes?: number | null;
+  scheduled_for?: string | null;
+  loyalty_points_used?: number;
+  loyalty_points_earned?: number;
+  rating?: number | null;
+  feedback?: string;
+  rated_at?: string | null;
   items: OrderItem[];
   latest_payment?: {
     id: number;
     tx_ref: string;
-    status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'ABANDONED';
+    status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'ABANDONED' | 'REFUNDED';
     payment_method: string;
     transaction_reference?: string;
     phone_number?: string;
@@ -65,6 +79,8 @@ interface Order {
     approved_at?: string;
     approval_notes?: string;
     failure_reason?: string;
+    refund_reason?: string;
+    refunded_at?: string | null;
     created_at: string;
     verified_at?: string | null;
     gateway_status?: string;
@@ -74,7 +90,7 @@ interface Order {
     receipt_type?: string | null;
   } | null;
   /** Backend's authoritative "has the money arrived" answer. */
-  payment_state?: 'paid' | 'settling' | 'failed' | 'unpaid';
+  payment_state?: 'paid' | 'settling' | 'failed' | 'unpaid' | 'refunded';
 }
 
 export interface PaymentAccount {
@@ -101,7 +117,12 @@ const PAYMENT_LABELS: Record<string, string> = {
  * order look unpaid to the manager either.
  */
 const isOrderPaid = (order: Order): boolean =>
-  order.payment_state ? order.payment_state === 'paid' : order.latest_payment?.status === 'SUCCESS';
+  order.payment_state
+    ? order.payment_state === 'paid' || order.payment_state === 'refunded'
+    : order.latest_payment?.status === 'SUCCESS' || order.latest_payment?.status === 'REFUNDED';
+
+const isOrderRefunded = (order: Order): boolean =>
+  order.payment_state === 'refunded' || order.latest_payment?.status === 'REFUNDED';
 
 interface Category {
   id: number;
@@ -109,6 +130,14 @@ interface Category {
   slug: string;
   icon?: string;
   display_order?: number;
+  is_active?: boolean;
+}
+
+interface DeliveryZoneItem {
+  id: number;
+  name: string;
+  delivery_fee_etb: string;
+  is_active: boolean;
 }
 
 interface MenuItem {
@@ -125,6 +154,15 @@ interface MenuItem {
   image_display?: string;
   is_available: boolean;
   is_signature?: boolean;
+  is_popular?: boolean;
+  is_new?: boolean;
+  popularity_count?: number;
+  is_daily_special?: boolean;
+  is_available_now?: boolean;
+  available_from?: string | null;
+  available_until?: string | null;
+  dietary_tags?: string[];
+  allergens?: string[];
   variants?: { id: number; name: string; price_modifier_etb: string }[];
 }
 
@@ -202,6 +240,102 @@ interface Analytics {
   awaiting_payment_count?: number;
   weekly?: { day: string; revenue: number; orders: number }[];
   by_payment_method?: { method: string; revenue: number; payments: number }[];
+  long_wait_count?: number;
+  long_wait_orders?: {
+    id: number;
+    order_number: string;
+    status: string;
+    order_type: string;
+    contact_name: string;
+    elapsed_minutes: number;
+    threshold_minutes: number;
+  }[];
+}
+
+interface CustomerSummary {
+  id: number;
+  username: string;
+  email: string;
+  phone: string;
+  first_name: string;
+  last_name: string;
+  loyalty_points: number;
+  date_joined: string;
+  orders_count: number;
+  paid_orders_count: number;
+  total_spent_etb: string;
+  last_order_at: string | null;
+}
+
+interface StaffShiftRow {
+  id: number;
+  username: string;
+  full_name: string;
+  role: string;
+  status_updates_count: number;
+  orders_handled_count: number;
+  payments_approved_count: number;
+  refunds_processed_count: number;
+  last_activity_at: string | null;
+}
+
+interface HolidayClosure {
+  id: number;
+  date: string;
+  reason: string;
+  is_closed: boolean;
+}
+
+interface StaffMember {
+  id: number;
+  username: string;
+  email: string;
+  phone: string;
+  first_name: string;
+  last_name: string;
+  role: 'ADMIN' | 'MANAGER' | 'CUSTOMER';
+  is_active: boolean;
+  is_staff: boolean;
+  date_joined: string;
+  last_login: string | null;
+}
+
+interface AuditLogEntry {
+  id: number;
+  actor_username: string;
+  actor_role: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  ip_address: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+interface SystemHealthPayload {
+  generated_at: string;
+  status: 'healthy' | 'degraded' | 'unhealthy';
+  database: {
+    primary: { status: string };
+    replicas: Record<string, { status: string }>;
+  };
+  cache: { status: string };
+  metrics: {
+    failed_payments_24h: number;
+    abandoned_payments_24h: number;
+    stale_pending_payments: number;
+    webhook_errors_24h: number;
+    stuck_orders_count: number;
+    audit_events_24h: number;
+  };
+  recent_payment_issues: {
+    tx_ref: string;
+    order_number: string;
+    payment_method: string;
+    status: string;
+    failure_reason: string;
+    updated_at: string;
+  }[];
 }
 
 const EMPTY_ANALYTICS: Analytics = {
@@ -312,7 +446,7 @@ export default function ManagerDashboard() {
   const [analytics, setAnalytics] = useState<Analytics>(EMPTY_ANALYTICS);
   const [lastSync, setLastSync] = useState<Date | null>(null);
   
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'menu' | 'reservations' | 'reports' | 'cafe'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'menu' | 'reservations' | 'customers' | 'reports' | 'cafe' | 'staff'>('dashboard');
   const [isMobileMoreOpen, setIsMobileMoreOpen] = useState(false);
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [isOpen, setIsOpen] = useState(true);
@@ -325,9 +459,69 @@ export default function ManagerDashboard() {
   const lastFullSyncAt = useRef(0);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [selectedReceiptOrder, setSelectedReceiptOrder] = useState<Order | null>(null);
+  const [receiptMode, setReceiptMode] = useState<'receipt' | 'kitchen'>('receipt');
   const [rejectOrder, setRejectOrder] = useState<Order | null>(null);
   const [rejectReason, setRejectReason] = useState<string>('Payment verification failed.');
   const [isRejectingPayment, setIsRejectingPayment] = useState<boolean>(false);
+  const [refundOrder, setRefundOrder] = useState<Order | null>(null);
+  const [refundReason, setRefundReason] = useState<string>('Customer requested refund');
+  const [isRefundingPayment, setIsRefundingPayment] = useState<boolean>(false);
+
+  // Customers, Staff Shifts, Holidays, Table QR, Push Alerts state
+  const [customersList, setCustomersList] = useState<CustomerSummary[]>([]);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [isLoadingCustomers, setIsLoadingCustomers] = useState(false);
+  const [selectedCustomerHistory, setSelectedCustomerHistory] = useState<{ customer: CustomerSummary; orders: Order[] } | null>(null);
+  const [isLoadingCustomerHistory, setIsLoadingCustomerHistory] = useState(false);
+  const [staffShifts, setStaffShifts] = useState<StaffShiftRow[]>([]);
+  const [holidays, setHolidays] = useState<HolidayClosure[]>([]);
+  const [holidayDate, setHolidayDate] = useState('');
+  const [holidayReason, setHolidayReason] = useState('');
+  const [isSavingHoliday, setIsSavingHoliday] = useState(false);
+  const [qrTableCount, setQrTableCount] = useState<number>(8);
+  const [qrOrigin, setQrOrigin] = useState<string>('https://bunahub.et');
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  // FR-D2: Sound & visual alert state for new paid (PLACED) orders
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [newOrderAlert, setNewOrderAlert] = useState<{
+    order_number: string;
+    contact_name: string;
+    total_amount_etb: string;
+  } | null>(null);
+  const seenPlacedOrderIdsRef = useRef<Set<number> | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+
+  // FR-D6 & FR-D7: Delivery zones & operational settings (default prep & tax rate)
+  const [deliveryZones, setDeliveryZones] = useState<DeliveryZoneItem[]>([]);
+  const [editingZone, setEditingZone] = useState<DeliveryZoneItem | null>(null);
+  const [zoneForm, setZoneForm] = useState({ name: '', delivery_fee_etb: '50.00', is_active: true });
+  const [isSavingZone, setIsSavingZone] = useState(false);
+  const [opsSettingsForm, setOpsSettingsForm] = useState({
+    default_prep_minutes: '20',
+    tax_rate_percent: '0.00',
+    address: 'Bole Medhanialem, Addis Ababa, Ethiopia',
+    allow_cash_on_delivery: true,
+    min_order_etb: '0.00',
+    max_items_per_order: '50',
+    busy_mode: false,
+    busy_extra_prep_minutes: '15',
+    busy_pause_orders: false,
+  });
+  const [isSavingOpsSettings, setIsSavingOpsSettings] = useState(false);
+
+  // FR-M1: Category management state
+  const [showCategoryManager, setShowCategoryManager] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [categoryForm, setCategoryForm] = useState({
+    name: '',
+    icon: 'local_cafe',
+    display_order: '0',
+    is_active: true,
+  });
+  const [isSavingCategory, setIsSavingCategory] = useState(false);
 
   // Menu Management State
   const [menuSearch, setMenuSearch] = useState('');
@@ -341,7 +535,14 @@ export default function ManagerDashboard() {
     description: '',
     image_url: '',
     is_signature: false,
+    is_popular: false,
+    is_new: false,
     is_available: true,
+    is_daily_special: false,
+    available_from: '',
+    available_until: '',
+    dietary_tags: [] as string[],
+    allergens: [] as string[],
   });
   const [isSavingItem, setIsSavingItem] = useState(false);
   const [deleteConfirmItem, setDeleteConfirmItem] = useState<MenuItem | null>(null);
@@ -427,7 +628,7 @@ export default function ManagerDashboard() {
           if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }, 400);
       }
-    } else if (tabParam && ['dashboard', 'orders', 'menu', 'reservations', 'reports', 'cafe'].includes(tabParam)) {
+    } else if (tabParam && ['dashboard', 'orders', 'menu', 'reservations', 'reports', 'cafe', 'staff'].includes(tabParam)) {
       setActiveTab(tabParam as any);
     }
   }, []);
@@ -570,6 +771,28 @@ export default function ManagerDashboard() {
     type: 'pdf' | 'image';
   } | null>(null);
 
+  // Staff Management State (Admin-only, SRS FR-D10)
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
+  const [isLoadingStaff, setIsLoadingStaff] = useState(false);
+  const [staffSearch, setStaffSearch] = useState('');
+  const [staffRoleFilter, setStaffRoleFilter] = useState<'STAFF' | 'ADMIN' | 'MANAGER' | 'ALL'>('STAFF');
+  const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [staffForm, setStaffForm] = useState({
+    username: '',
+    email: '',
+    phone: '',
+    first_name: '',
+    last_name: '',
+    role: 'MANAGER' as 'ADMIN' | 'MANAGER' | 'CUSTOMER',
+    is_active: true,
+    password: '',
+  });
+  const [staffFormError, setStaffFormError] = useState<string | null>(null);
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
+  const [deleteConfirmStaff, setDeleteConfirmStaff] = useState<StaffMember | null>(null);
+  const [isDeletingStaff, setIsDeletingStaff] = useState(false);
+
   useBodyScrollLock(
     Boolean(
       isItemModalOpen ||
@@ -578,7 +801,11 @@ export default function ManagerDashboard() {
       deleteConfirmLocation ||
       deleteConfirmAccount ||
       isAccountModalOpen ||
+      isStaffModalOpen ||
+      deleteConfirmStaff ||
       rejectOrder ||
+      refundOrder ||
+      selectedCustomerHistory ||
       viewingReceipt ||
       isMobileMoreOpen ||
       isEventModalOpen
@@ -591,12 +818,50 @@ export default function ManagerDashboard() {
   const [reportOrderType, setReportOrderType] = useState<string>('ALL');
   const [isLoadingReport, setIsLoadingReport] = useState(false);
   const [dashboardChartPeriod, setDashboardChartPeriod] = useState<'7d' | '30d'>('30d');
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [isLoadingAuditLogs, setIsLoadingAuditLogs] = useState(false);
+  const [systemHealth, setSystemHealth] = useState<SystemHealthPayload | null>(null);
+  const [isLoadingSystemHealth, setIsLoadingSystemHealth] = useState(false);
+
+  const fetchSystemHealth = useCallback(async () => {
+    setIsLoadingSystemHealth(true);
+    try {
+      const res = await apiFetch('/api/v1/system-health/', { cache: 'no-store' });
+      if (res.ok) {
+        setSystemHealth(await res.json());
+      }
+    } catch {
+    } finally {
+      setIsLoadingSystemHealth(false);
+    }
+  }, []);
+
+  const fetchAuditLogs = useCallback(async (search = '') => {
+    setIsLoadingAuditLogs(true);
+    try {
+      const qs = search.trim() ? `?limit=100&search=${encodeURIComponent(search.trim())}` : '?limit=100';
+      const res = await apiFetch(`/api/v1/audit-logs/${qs}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setAuditLogs(Array.isArray(data?.results) ? data.results : []);
+      }
+    } catch {
+    } finally {
+      setIsLoadingAuditLogs(false);
+    }
+  }, []);
 
   const fetchReport = useCallback(async () => {
     setIsLoadingReport(true);
     try {
       const typeParam = reportOrderType === 'ALL' ? '' : `&order_type=${reportOrderType}`;
-      const res = await apiFetch(`/api/v1/reports/?range=${reportRange}${typeParam}`);
+      const [res, shiftRes] = await Promise.all([
+        apiFetch(`/api/v1/reports/?range=${reportRange}${typeParam}`),
+        apiFetch(`/api/v1/reports/shifts/?range=${reportRange}`),
+      ]);
+      void fetchAuditLogs(auditSearch);
+      void fetchSystemHealth();
       if (res.status === 401) {
         reportUnauthorized();
         return;
@@ -605,6 +870,10 @@ export default function ManagerDashboard() {
         const data = await res.json();
         setReportData(data);
       }
+      if (shiftRes.ok) {
+        const sData = await shiftRes.json();
+        setStaffShifts(Array.isArray(sData?.shifts) ? sData.shifts : []);
+      }
     } catch (e) {
       console.error('Failed to fetch report:', e);
     } finally {
@@ -612,17 +881,214 @@ export default function ManagerDashboard() {
     }
   }, [reportOrderType, reportRange, reportUnauthorized]);
 
+  const fetchCustomers = useCallback(async (search = '') => {
+    setIsLoadingCustomers(true);
+    try {
+      const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+      const res = await apiFetch(`/api/v1/customers/${qs}`, { cache: 'no-store' });
+      if (res.status === 401) {
+        reportUnauthorized();
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        setCustomersList(Array.isArray(data?.results) ? data.results : Array.isArray(data) ? data : []);
+      }
+    } catch (e) {
+      console.error('Failed to fetch customers:', e);
+    } finally {
+      setIsLoadingCustomers(false);
+    }
+  }, [reportUnauthorized]);
+
+  const handleOpenCustomerHistory = async (customer: CustomerSummary) => {
+    setSelectedCustomerHistory({ customer, orders: [] });
+    setIsLoadingCustomerHistory(true);
+    try {
+      const res = await apiFetch(`/api/v1/customers/${customer.id}/orders/`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setSelectedCustomerHistory({
+          customer: data.customer || customer,
+          orders: Array.isArray(data.orders) ? data.orders : [],
+        });
+      }
+    } finally {
+      setIsLoadingCustomerHistory(false);
+    }
+  };
+
+  const fetchHolidays = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/v1/holidays/', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setHolidays(Array.isArray(data) ? data : data.results || []);
+      }
+    } catch {}
+  }, []);
+
+  const handleSaveHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!holidayDate) return;
+    setIsSavingHoliday(true);
+    try {
+      const res = await apiFetch('/api/v1/holidays/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: holidayDate, reason: holidayReason.trim() || 'Holiday Closure', is_closed: true }),
+      });
+      if (res.ok) {
+        setHolidayDate('');
+        setHolidayReason('');
+        await fetchHolidays();
+        setActionMsg(t('Holiday closure saved.'));
+        setTimeout(() => setActionMsg(null), 3000);
+      }
+    } finally {
+      setIsSavingHoliday(false);
+    }
+  };
+
+  const handleDeleteHoliday = async (holidayId: number) => {
+    const res = await apiFetch(`/api/v1/holidays/${holidayId}/`, { method: 'DELETE' });
+    if (res.ok) {
+      setHolidays((prev) => prev.filter((h) => h.id !== holidayId));
+    }
+  };
+
+  const handleRefundPayment = async () => {
+    if (!refundOrder?.latest_payment?.id) return;
+    setIsRefundingPayment(true);
+    try {
+      const res = await apiFetch(`/api/v1/payments/${refundOrder.latest_payment.id}/refund/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: refundReason.trim() || 'Refunded by manager' }),
+      });
+      if (res.ok) {
+        setRefundOrder(null);
+        setActionMsg(t('Payment refunded and customer notified.'));
+        setTimeout(() => setActionMsg(null), 3500);
+        await pollLive(true);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setActionMsg(err.detail || t('Could not process refund.'));
+        setTimeout(() => setActionMsg(null), 3500);
+      }
+    } finally {
+      setIsRefundingPayment(false);
+    }
+  };
+
   const handleExportCsv = () => {
     const typeParam = reportOrderType === 'ALL' ? '' : `&order_type=${reportOrderType}`;
     window.open(`/api/v1/reports/export.csv?range=${reportRange}${typeParam}`, '_blank');
   };
+
+  const fetchStaffMembers = useCallback(async () => {
+    if (!user || user.role !== 'ADMIN') return;
+    setIsLoadingStaff(true);
+    try {
+      const params = new URLSearchParams({ page_size: '200' });
+      if (staffRoleFilter !== 'STAFF') {
+        params.set('role', staffRoleFilter);
+      }
+      if (staffSearch.trim()) {
+        params.set('search', staffSearch.trim());
+      }
+      const res = await apiFetch(`/api/v1/staff/?${params.toString()}`, { cache: 'no-store' });
+      if (res.status === 401) {
+        reportUnauthorized();
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        setStaffMembers(Array.isArray(data) ? data : data.results || []);
+      }
+    } catch (e) {
+      console.error('Failed to fetch staff members:', e);
+    } finally {
+      setIsLoadingStaff(false);
+    }
+  }, [user, staffRoleFilter, staffSearch, reportUnauthorized]);
+
+  const playNewOrderChime = useCallback(() => {
+    if (!soundEnabled || typeof window === 'undefined') return;
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.16, now + idx * 0.11 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.34);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.11);
+        osc.stop(now + idx * 0.11 + 0.36);
+      });
+    } catch {
+      // Ignore browser autoplay restrictions until user interacts.
+    }
+  }, [soundEnabled]);
+
+  const fetchDeliveryZones = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/v1/delivery-zones/?all=true', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setDeliveryZones(Array.isArray(data) ? data : data.results || []);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setQrOrigin(window.location.origin);
+      try {
+        const savedSound = localStorage.getItem('buna-hub:manager-sound');
+        if (savedSound === 'off') setSoundEnabled(false);
+      } catch {}
+      setPushSupported(isPushSupported() || 'Notification' in window);
+      if ('Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .getRegistration('/sw.js')
+          .then((reg) => reg?.pushManager?.getSubscription())
+          .then((sub) => { if (sub) setPushEnabled(true); })
+          .catch(() => {});
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (!user) return;
     if (activeTab === 'reports') {
       fetchReport();
     }
-  }, [user, activeTab, fetchReport]);
+    if (activeTab === 'customers') {
+      void fetchCustomers(customerSearch);
+    }
+    if (activeTab === 'cafe') {
+      void fetchHolidays();
+      void fetchDeliveryZones();
+    }
+    if (activeTab === 'staff' && user.role === 'ADMIN') {
+      void fetchStaffMembers();
+    }
+  }, [user, activeTab, fetchReport, fetchCustomers, customerSearch, fetchHolidays, fetchDeliveryZones, fetchStaffMembers]);
 
   /**
    * Sub-3s live-refresh loop for orders, revenue, and reservations.
@@ -693,6 +1159,7 @@ export default function ManagerDashboard() {
     pollLive(true);
 
     const onFocus = () => {
+      void fetchStoreStatus();
       void pollLive(true);
     };
 
@@ -701,11 +1168,17 @@ export default function ManagerDashboard() {
       void pollLive(false);
     }, 2000);
 
+    // Refresh open/closed status every minute so scheduled closing updates live
+    const storeTimer = setInterval(() => {
+      void fetchStoreStatus();
+    }, 60000);
+
     // Catch up immediately when the manager comes back to the tab
     window.addEventListener('focus', onFocus);
 
     return () => {
       clearInterval(interval);
+      clearInterval(storeTimer);
       window.removeEventListener('focus', onFocus);
     };
     // Deliberately keyed on `user` alone. The fetchers are plain functions,
@@ -725,7 +1198,24 @@ export default function ManagerDashboard() {
       }
       if (!res.ok) return false;
       const data = await res.json();
-      setOrders(Array.isArray(data) ? data : data.results || []);
+      const nextList: Order[] = Array.isArray(data) ? data : data.results || [];
+      const placedOrders = nextList.filter((o) => o.status === 'PLACED');
+      if (seenPlacedOrderIdsRef.current === null) {
+        seenPlacedOrderIdsRef.current = new Set(placedOrders.map((o) => o.id));
+      } else {
+        const newlyArrived = placedOrders.filter((o) => !seenPlacedOrderIdsRef.current!.has(o.id));
+        placedOrders.forEach((o) => seenPlacedOrderIdsRef.current!.add(o.id));
+        if (newlyArrived.length > 0) {
+          const latest = newlyArrived[0];
+          setNewOrderAlert({
+            order_number: latest.order_number,
+            contact_name: latest.contact_name,
+            total_amount_etb: latest.total_amount_etb,
+          });
+          playNewOrderChime();
+        }
+      }
+      setOrders(nextList);
       return true;
     } catch (e) {
       console.error(e);
@@ -749,13 +1239,163 @@ export default function ManagerDashboard() {
 
   const fetchCategories = async () => {
     try {
-      const res = await apiFetch('/api/v1/menu/categories/');
+      const res = await apiFetch('/api/v1/menu/categories/?all=true', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setCategories(Array.isArray(data) ? data : data.results || []);
       }
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  const handleSaveCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!categoryForm.name.trim()) return;
+    setIsSavingCategory(true);
+    try {
+      const url = editingCategory
+        ? `/api/v1/menu/categories/${editingCategory.id}/`
+        : '/api/v1/menu/categories/';
+      const method = editingCategory ? 'PATCH' : 'POST';
+      const res = await apiFetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: categoryForm.name.trim(),
+          icon: categoryForm.icon.trim() || 'local_cafe',
+          display_order: Math.max(0, Number(categoryForm.display_order) || 0),
+          is_active: categoryForm.is_active,
+        }),
+      });
+      if (res.ok) {
+        setEditingCategory(null);
+        setCategoryForm({ name: '', icon: 'local_cafe', display_order: '0', is_active: true });
+        await fetchCategories();
+        setActionMsg(editingCategory ? t('Category updated.') : t('Category created.'));
+        setTimeout(() => setActionMsg(null), 3000);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setActionMsg(err.error || err.detail || t('Could not save category.'));
+        setTimeout(() => setActionMsg(null), 3500);
+      }
+    } finally {
+      setIsSavingCategory(false);
+    }
+  };
+
+  const handleToggleCategoryActive = async (cat: Category) => {
+    const res = await apiFetch(`/api/v1/menu/categories/${cat.id}/`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: !(cat.is_active ?? true) }),
+    });
+    if (res.ok) {
+      await fetchCategories();
+    }
+  };
+
+  const handleDeleteCategory = async (cat: Category) => {
+    const res = await apiFetch(`/api/v1/menu/categories/${cat.id}/`, { method: 'DELETE' });
+    if (res.ok || res.status === 204) {
+      await fetchCategories();
+      setActionMsg(t('Category deleted.'));
+      setTimeout(() => setActionMsg(null), 3000);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      setActionMsg(err.error || err.detail || t('Cannot delete category while items belong to it.'));
+      setTimeout(() => setActionMsg(null), 4000);
+    }
+  };
+
+  const handleSaveZone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!zoneForm.name.trim()) return;
+    setIsSavingZone(true);
+    try {
+      const url = editingZone ? `/api/v1/delivery-zones/${editingZone.id}/` : '/api/v1/delivery-zones/';
+      const method = editingZone ? 'PATCH' : 'POST';
+      const feeNum = Math.max(0, Number(zoneForm.delivery_fee_etb) || 0);
+      const res = await apiFetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: zoneForm.name.trim(),
+          delivery_fee_etb: feeNum.toFixed(2),
+          is_active: zoneForm.is_active,
+        }),
+      });
+      if (res.ok) {
+        setEditingZone(null);
+        setZoneForm({ name: '', delivery_fee_etb: '50.00', is_active: true });
+        await fetchDeliveryZones();
+        setActionMsg(editingZone ? t('Delivery zone updated.') : t('Delivery zone added.'));
+        setTimeout(() => setActionMsg(null), 3000);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setActionMsg(err.error || err.detail || t('Failed to save delivery zone.'));
+        setTimeout(() => setActionMsg(null), 3500);
+      }
+    } finally {
+      setIsSavingZone(false);
+    }
+  };
+
+  const handleToggleZoneActive = async (zone: DeliveryZoneItem) => {
+    const res = await apiFetch(`/api/v1/delivery-zones/${zone.id}/`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: !zone.is_active }),
+    });
+    if (res.ok) {
+      await fetchDeliveryZones();
+    }
+  };
+
+  const handleDeleteZone = async (zone: DeliveryZoneItem) => {
+    const res = await apiFetch(`/api/v1/delivery-zones/${zone.id}/`, { method: 'DELETE' });
+    if (res.ok || res.status === 204) {
+      await fetchDeliveryZones();
+      setActionMsg(t('Delivery zone removed.'));
+      setTimeout(() => setActionMsg(null), 3000);
+    }
+  };
+
+  const handleSaveOpsSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingOpsSettings(true);
+    try {
+      const prepVal = Math.max(1, Math.min(240, Math.round(Number(opsSettingsForm.default_prep_minutes) || 20)));
+      const taxVal = Math.max(0, Math.min(50, Number(opsSettingsForm.tax_rate_percent) || 0));
+      const minOrderVal = Math.max(0, Number(opsSettingsForm.min_order_etb) || 0);
+      const maxItemsVal = Math.max(1, Math.min(200, Math.round(Number(opsSettingsForm.max_items_per_order) || 50)));
+      const busyExtraVal = Math.max(0, Math.min(120, Math.round(Number(opsSettingsForm.busy_extra_prep_minutes) || 0)));
+      const res = await apiFetch('/api/v1/restaurant-settings/', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          default_prep_minutes: prepVal,
+          tax_rate_percent: taxVal.toFixed(2),
+          address: opsSettingsForm.address.trim() || 'Bole Medhanialem, Addis Ababa, Ethiopia',
+          allow_cash_on_delivery: opsSettingsForm.allow_cash_on_delivery,
+          min_order_etb: minOrderVal.toFixed(2),
+          max_items_per_order: maxItemsVal,
+          busy_mode: opsSettingsForm.busy_mode,
+          busy_extra_prep_minutes: busyExtraVal,
+          busy_pause_orders: opsSettingsForm.busy_pause_orders,
+        }),
+      });
+      if (res.ok) {
+        await fetchStoreStatus();
+        setActionMsg(t('Operational settings updated.'));
+        setTimeout(() => setActionMsg(null), 3000);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setActionMsg(err.error || err.detail || t('Failed to save operational settings.'));
+        setTimeout(() => setActionMsg(null), 3500);
+      }
+    } finally {
+      setIsSavingOpsSettings(false);
     }
   };
 
@@ -768,6 +1408,165 @@ export default function ManagerDashboard() {
       }
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  const handleOpenAddStaff = () => {
+    setEditingStaff(null);
+    setStaffFormError(null);
+    setStaffForm({
+      username: '',
+      email: '',
+      phone: '',
+      first_name: '',
+      last_name: '',
+      role: 'MANAGER',
+      is_active: true,
+      password: '',
+    });
+    setIsStaffModalOpen(true);
+  };
+
+  const handleOpenEditStaff = (member: StaffMember) => {
+    setEditingStaff(member);
+    setStaffFormError(null);
+    setStaffForm({
+      username: member.username,
+      email: member.email,
+      phone: member.phone || '',
+      first_name: member.first_name || '',
+      last_name: member.last_name || '',
+      role: member.role,
+      is_active: member.is_active,
+      password: '',
+    });
+    setIsStaffModalOpen(true);
+  };
+
+  const formatStaffApiError = (data: Record<string, unknown>, fallback: string): string => {
+    if (!data || typeof data !== 'object') return fallback;
+    if (typeof data.error === 'string') return data.error;
+    if (typeof data.detail === 'string') return data.detail;
+    for (const [key, val] of Object.entries(data)) {
+      if (Array.isArray(val) && val.length > 0) {
+        return `${key}: ${String(val[0])}`;
+      }
+      if (typeof val === 'string' && val) {
+        return `${key}: ${val}`;
+      }
+    }
+    return fallback;
+  };
+
+  const handleSaveStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStaffFormError(null);
+    if (!staffForm.email.trim()) {
+      setStaffFormError(t('Email address is required.'));
+      return;
+    }
+    if (!editingStaff && staffForm.password.length < 6) {
+      setStaffFormError(t('Password must be at least 6 characters long.'));
+      return;
+    }
+    if (editingStaff && staffForm.password && staffForm.password.length < 6) {
+      setStaffFormError(t('Password must be at least 6 characters long.'));
+      return;
+    }
+
+    setIsSavingStaff(true);
+    try {
+      const payload: Record<string, unknown> = {
+        email: staffForm.email.trim(),
+        phone: staffForm.phone.trim(),
+        first_name: staffForm.first_name.trim(),
+        last_name: staffForm.last_name.trim(),
+        role: staffForm.role,
+        is_active: staffForm.is_active,
+      };
+      if (staffForm.username.trim()) {
+        payload.username = staffForm.username.trim();
+      }
+      if (staffForm.password) {
+        payload.password = staffForm.password;
+      }
+
+      const url = editingStaff ? `/api/v1/staff/${editingStaff.id}/` : '/api/v1/staff/';
+      const method = editingStaff ? 'PATCH' : 'POST';
+      const res = await apiFetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStaffFormError(formatStaffApiError(data, t('Failed to save staff member.', 'የሠራተኛ መለያ ማስቀመጥ አልተሳካም።')));
+        return;
+      }
+
+      setIsStaffModalOpen(false);
+      await fetchStaffMembers();
+      setActionMsg(
+        editingStaff
+          ? t('Staff account updated successfully!', 'የሠራተኛ መለያ በተሳካ ሁኔታ ተሻሽሏል!')
+          : t('Staff account created successfully!', 'አዲስ የሠራተኛ መለያ በተሳካ ሁኔታ ተፈጥሯል!')
+      );
+      setTimeout(() => setActionMsg(null), 3500);
+    } catch {
+      setStaffFormError(t('Failed to save staff member.', 'የሠራተኛ መለያ ማስቀመጥ አልተሳካም።'));
+    } finally {
+      setIsSavingStaff(false);
+    }
+  };
+
+  const handleToggleStaffActive = async (member: StaffMember) => {
+    try {
+      const res = await apiFetch(`/api/v1/staff/${member.id}/`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_active: !member.is_active }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionMsg(`❌ ${formatStaffApiError(data, t('Failed to update staff status.', 'የሠራተኛ ሁኔታ ማስተካከል አልተሳካም።'))}`);
+        setTimeout(() => setActionMsg(null), 4000);
+        return;
+      }
+      await fetchStaffMembers();
+      setActionMsg(
+        data.is_active
+          ? t('Staff account activated.', 'የሠራተኛ መለያ ንቁ ሆኗል።')
+          : t('Staff account deactivated.', 'የሠራተኛ መለያ ታግዷል።')
+      );
+      setTimeout(() => setActionMsg(null), 3000);
+    } catch {
+      setActionMsg(`❌ ${t('Failed to update staff status.', 'የሠራተኛ ሁኔታ ማስተካከል አልተሳካም።')}`);
+      setTimeout(() => setActionMsg(null), 3000);
+    }
+  };
+
+  const handleConfirmDeleteStaff = async () => {
+    if (!deleteConfirmStaff) return;
+    setIsDeletingStaff(true);
+    try {
+      const res = await apiFetch(`/api/v1/staff/${deleteConfirmStaff.id}/`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionMsg(`❌ ${formatStaffApiError(data, t('Failed to delete staff account.', 'የሠራተኛ መለያ መሰረዝ አልተሳካም።'))}`);
+        setTimeout(() => setActionMsg(null), 4000);
+        return;
+      }
+      setDeleteConfirmStaff(null);
+      await fetchStaffMembers();
+      setActionMsg(t('Staff account deleted.', 'የሠራተኛ መለያ ተሰርዟል።'));
+      setTimeout(() => setActionMsg(null), 3000);
+    } catch {
+      setActionMsg(`❌ ${t('Failed to delete staff account.', 'የሠራተኛ መለያ መሰረዝ አልተሳካም።')}`);
+      setTimeout(() => setActionMsg(null), 3000);
+    } finally {
+      setIsDeletingStaff(false);
     }
   };
 
@@ -871,7 +1670,14 @@ export default function ManagerDashboard() {
       description: '',
       image_url: '',
       is_signature: false,
+      is_popular: false,
+      is_new: false,
       is_available: true,
+      is_daily_special: false,
+      available_from: '',
+      available_until: '',
+      dietary_tags: [],
+      allergens: [],
     });
     setImageInputMode('upload');
     setItemImageFile(null);
@@ -891,7 +1697,14 @@ export default function ManagerDashboard() {
       description: item.description || '',
       image_url: item.image_url || '',
       is_signature: !!item.is_signature,
+      is_popular: !!item.is_popular,
+      is_new: !!item.is_new,
       is_available: item.is_available ?? true,
+      is_daily_special: !!item.is_daily_special,
+      available_from: item.available_from ? item.available_from.slice(0, 5) : '',
+      available_until: item.available_until ? item.available_until.slice(0, 5) : '',
+      dietary_tags: item.dietary_tags || [],
+      allergens: item.allergens || [],
     });
     setItemImageFile(null);
     setClearExistingImage(false);
@@ -966,7 +1779,14 @@ export default function ManagerDashboard() {
           formData.append('category_id', effectiveCatId);
         }
         formData.append('is_signature', String(itemForm.is_signature));
+        formData.append('is_popular', String(itemForm.is_popular));
+        formData.append('is_new', String(itemForm.is_new));
         formData.append('is_available', String(itemForm.is_available));
+        formData.append('is_daily_special', String(itemForm.is_daily_special));
+        if (itemForm.available_from) formData.append('available_from', itemForm.available_from);
+        if (itemForm.available_until) formData.append('available_until', itemForm.available_until);
+        formData.append('dietary_tags', JSON.stringify(itemForm.dietary_tags));
+        formData.append('allergens', JSON.stringify(itemForm.allergens));
         formData.append('image', itemImageFile);
         if (editingItem) {
           formData.append('clear_image', 'false');
@@ -985,7 +1805,14 @@ export default function ManagerDashboard() {
           base_price_etb: parsedPrice,
           image_url: itemForm.image_url.trim(),
           is_signature: itemForm.is_signature,
+          is_popular: itemForm.is_popular,
+          is_new: itemForm.is_new,
           is_available: itemForm.is_available,
+          is_daily_special: itemForm.is_daily_special,
+          available_from: itemForm.available_from || null,
+          available_until: itemForm.available_until || null,
+          dietary_tags: itemForm.dietary_tags,
+          allergens: itemForm.allergens,
         };
         if (effectiveCatId) {
           payload.category_id = Number(effectiveCatId);
@@ -1397,10 +2224,23 @@ export default function ManagerDashboard() {
 
   const fetchStoreStatus = async () => {
     try {
-      const res = await apiFetch('/api/v1/restaurant-settings/');
+      const res = await apiFetch('/api/v1/restaurant-settings/', {
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = await res.json();
         setIsOpen(data.is_open);
+        setOpsSettingsForm({
+          default_prep_minutes: String(data.default_prep_minutes ?? 20),
+          tax_rate_percent: String(data.tax_rate_percent ?? '0.00'),
+          address: data.address || 'Bole Medhanialem, Addis Ababa, Ethiopia',
+          allow_cash_on_delivery: data.allow_cash_on_delivery !== false,
+          min_order_etb: String(data.min_order_etb ?? '0.00'),
+          max_items_per_order: String(data.max_items_per_order ?? 50),
+          busy_mode: Boolean(data.busy_mode),
+          busy_extra_prep_minutes: String(data.busy_extra_prep_minutes ?? 15),
+          busy_pause_orders: Boolean(data.busy_pause_orders),
+        });
       }
     } catch (e) {
       console.error(e);
@@ -1413,7 +2253,7 @@ export default function ManagerDashboard() {
       const res = await apiFetch('/api/v1/restaurant-settings/', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ is_open: nextOpen, auto_schedule: nextOpen ? false : true }),
+        body: JSON.stringify({ is_open: nextOpen }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -1809,12 +2649,20 @@ export default function ManagerDashboard() {
               <span className="ml-auto bg-blue-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-full">{reservations.filter(r => r.status === 'PENDING').length}</span>
             )}
           </button>
+          <button onClick={() => setActiveTab('customers')} className={`flex items-center gap-3 px-4 py-3 rounded-[12px] text-[15.5px] transition-colors whitespace-nowrap ${activeTab === 'customers' ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold' : 'text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]'}`}>
+            <i className="ph ph-users text-xl"></i> {t('Customers', 'ደንበኞች')}
+          </button>
           <button onClick={() => setActiveTab('reports')} className={`flex items-center gap-3 px-4 py-3 rounded-[12px] text-[15.5px] transition-colors whitespace-nowrap ${activeTab === 'reports' ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold' : 'text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]'}`}>
             <i className="ph ph-chart-line-up text-xl"></i> {t('Reports & Analytics')}
           </button>
           <button onClick={() => setActiveTab('cafe')} className={`flex items-center gap-3 px-4 py-3 rounded-[12px] text-[15.5px] transition-colors whitespace-nowrap ${activeTab === 'cafe' ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold' : 'text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]'}`}>
             <i className="ph ph-buildings text-xl"></i> {t('Cafe & Branches')}
           </button>
+          {user.role === 'ADMIN' && (
+            <button onClick={() => setActiveTab('staff')} className={`flex items-center gap-3 px-4 py-3 rounded-[12px] text-[15.5px] transition-colors whitespace-nowrap ${activeTab === 'staff' ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold' : 'text-[var(--muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]'}`}>
+              <i className="ph ph-users-three text-xl"></i> {t('Staff & Roles', 'ሠራተኞች እና ሚናዎች')}
+            </button>
+          )}
         </nav>
         <div className="p-4 border-t border-[var(--border)]">
           <Link
@@ -1919,6 +2767,66 @@ export default function ManagerDashboard() {
                 className="h-8 px-2.5 rounded-full border border-[var(--border)] text-[var(--muted)] text-[11px] font-semibold flex items-center gap-1 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors whitespace-nowrap cursor-pointer shrink-0"
               />
               <ThemeToggle className="!h-8 !w-8 shrink-0 cursor-pointer" />
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !soundEnabled;
+                  setSoundEnabled(next);
+                  try {
+                    localStorage.setItem('buna-hub:manager-sound', next ? 'on' : 'off');
+                  } catch {}
+                  if (next) {
+                    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+                    if (AudioCtx && !audioCtxRef.current) {
+                      audioCtxRef.current = new AudioCtx();
+                    }
+                    if (audioCtxRef.current?.state === 'suspended') {
+                      void audioCtxRef.current.resume();
+                    }
+                  }
+                }}
+                title={soundEnabled ? t('Mute New Order Sound') : t('Enable New Order Sound')}
+                className={`h-8 px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 ${
+                  soundEnabled
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)]'
+                    : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                }`}
+              >
+                <i className={`ph ${soundEnabled ? 'ph-speaker-high' : 'ph-speaker-slash'} text-[14px]`}></i>
+                <span className="hidden xl:inline">{soundEnabled ? t('Sound On') : t('Muted')}</span>
+              </button>
+              {pushSupported && (
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={async () => {
+                    setPushBusy(true);
+                    try {
+                      if (pushEnabled) {
+                        await unsubscribeFromWebPush();
+                        setPushEnabled(false);
+                        setActionMsg(t('Browser push alerts disabled.'));
+                      } else {
+                        const res = await subscribeToWebPush();
+                        setPushEnabled(res.ok);
+                        setActionMsg(res.message);
+                      }
+                      setTimeout(() => setActionMsg(null), 3500);
+                    } finally {
+                      setPushBusy(false);
+                    }
+                  }}
+                  title={pushEnabled ? t('Disable Push Alerts') : t('Enable Push Alerts')}
+                  className={`h-8 px-2.5 rounded-full border text-[11px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 ${
+                    pushEnabled
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                      : 'bg-surface border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                  }`}
+                >
+                  <i className={`ph ${pushEnabled ? 'ph-bell-ringing' : 'ph-bell'} text-[14px]`}></i>
+                  <span className="hidden xl:inline">{pushEnabled ? t('Push On') : t('Push')}</span>
+                </button>
+              )}
               <NotificationsDropdown buttonClassName="w-8 h-8" />
               <button
                 type="button"
@@ -1936,6 +2844,46 @@ export default function ManagerDashboard() {
             </div>
           </div>
         </div>
+
+        {newOrderAlert && (
+          <div className="mb-5 p-4 rounded-[14px] bg-emerald-500/15 border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 flex flex-wrap items-center justify-between gap-3 animate-fade-in">
+            <div className="flex items-center gap-3">
+              <span className="w-9 h-9 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0">
+                <i className="ph ph-bell-ringing text-xl animate-bounce"></i>
+              </span>
+              <div>
+                <p className="font-bold text-[14.5px]">
+                  {t('New Paid Order Arrived!')} #{newOrderAlert.order_number}
+                </p>
+                <p className="text-[12.5px] opacity-90">
+                  {newOrderAlert.contact_name} · {newOrderAlert.total_amount_etb} {birr}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('orders');
+                  setFilterStatus('PLACED');
+                  setHighlightOrder(newOrderAlert.order_number);
+                  setNewOrderAlert(null);
+                }}
+                className="h-9 px-4 rounded-full bg-emerald-600 text-white text-xs font-bold hover:brightness-110 transition-all cursor-pointer"
+              >
+                {t('View Order')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewOrderAlert(null)}
+                aria-label={t('Dismiss alert')}
+                className="w-8 h-8 rounded-full border border-emerald-500/40 flex items-center justify-center hover:bg-emerald-500/20 cursor-pointer"
+              >
+                <i className="ph ph-x text-sm"></i>
+              </button>
+            </div>
+          </div>
+        )}
 
         {actionMsg && (
           <div className="mb-6 p-4 rounded-[14px] bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] flex items-center gap-3 animate-fade-in">
@@ -1970,6 +2918,51 @@ export default function ManagerDashboard() {
                 {liveError ? t('Offline — retrying') : t('Live')}{lastSync && !liveError ? ` · ${formatTimeForLanguage(lastSync, language)}` : ''}
               </span>
             </div>
+
+            {/* FR-D12: Long-Wait / Stuck-Order Alerts */}
+            {analytics.long_wait_orders && analytics.long_wait_orders.length > 0 && (
+              <div className="bg-amber-500/10 border border-amber-500/40 rounded-[18px] p-4 sm:p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-amber-400 font-bold text-[14.5px]">
+                    <i className="ph ph-warning-circle text-xl"></i>
+                    <span>
+                      {t('Long-Wait / Stuck Orders')} ({analytics.long_wait_count ?? analytics.long_wait_orders.length})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('orders')}
+                    className="text-xs font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    {t('Open Live Orders')} →
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {analytics.long_wait_orders.map((lw) => (
+                    <button
+                      key={lw.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('orders');
+                        setOrderSearch(lw.order_number);
+                        setHighlightOrder(lw.order_number);
+                      }}
+                      className="p-3 rounded-xl bg-surface-2 border border-amber-500/30 hover:border-amber-400 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-bold text-[var(--text)]">#{lw.order_number}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10.5px] font-bold">
+                          {lw.elapsed_minutes}m / {lw.threshold_minutes}m
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-[var(--muted)] mt-1 truncate">
+                        {lw.contact_name || t('Guest')} · {t(STATUS_LABELS[lw.status] || lw.status)}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <div className="bg-surface-2 border border-[var(--border)] p-6 rounded-[18px] relative overflow-hidden">
@@ -2277,8 +3270,25 @@ export default function ManagerDashboard() {
                       
                       <div className="text-[14px] text-[var(--muted)] mb-4 space-y-1">
                         <p><strong className="text-[var(--text)]">{t('Type:')}</strong> {formatOrderType(order.order_type, t)} {order.table_number && `(${t('Table')} ${order.table_number})`}</p>
+                        {order.scheduled_for && (
+                          <p className="text-indigo-300 text-[12px] font-semibold">
+                            <i className="ph ph-calendar-clock mr-1"></i>
+                            {t('Scheduled For')}: {formatDateTimeForLanguage(order.scheduled_for, language)}
+                          </p>
+                        )}
                         <p><strong className="text-[var(--text)]">{t('Customer:')}</strong> {order.contact_name}</p>
                         <p><strong className="text-[var(--text)]">{t('Phone:')}</strong> {order.contact_phone ? <a href={`tel:${order.contact_phone}`} className="text-[var(--accent)] underline font-semibold ml-1">{order.contact_phone}</a> : t('N/A')}</p>
+                        {order.rating && (
+                          <p className="text-[12px] text-amber-400 font-semibold">
+                            {'★'.repeat(order.rating)}{'☆'.repeat(5 - order.rating)} ({order.rating}/5)
+                            {order.feedback && <span className="text-[var(--muted)] font-normal ml-1.5">“{order.feedback}”</span>}
+                          </p>
+                        )}
+                        {isOrderRefunded(order) && (
+                          <p className="text-[11.5px] text-purple-300 font-semibold">
+                            {t('REFUNDED')}{order.latest_payment?.refund_reason ? ` — ${order.latest_payment.refund_reason}` : ''}
+                          </p>
+                        )}
                         <p className="pt-1">
                           <span
                             className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
@@ -2742,13 +3752,47 @@ export default function ManagerDashboard() {
                       {order.status === 'OUT_FOR_DELIVERY' && (
                         <button onClick={() => handleUpdateStatus(order.id, 'COMPLETED')} className="w-full h-10 rounded-[12px] bg-green-100 border border-green-300 text-green-800 hover:bg-green-200 dark:bg-green-900/40 dark:border-green-800 dark:text-green-300 font-bold text-[13px] dark:hover:bg-green-900/60">{t('Mark Delivered')}</button>
                       )}
-                      {isOrderPaid(order) ? (
-                        <button onClick={() => setSelectedReceiptOrder(order)} className="w-full h-9 rounded-[12px] border border-[var(--border)] text-[var(--muted)] font-semibold text-[13px] hover:border-[var(--accent)] hover:text-[var(--accent)]">{t('View Receipt')}</button>
-                      ) : (
-                        <span className="w-full h-9 rounded-[12px] border border-[var(--border)]/60 text-[var(--muted)] font-semibold text-[13px] flex items-center justify-center cursor-not-allowed" title={t('Receipts are issued only after payment')}>
-                          {t('Receipt after payment')}
-                        </span>
-                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReceiptMode('kitchen');
+                            setSelectedReceiptOrder(order);
+                          }}
+                          className="flex-1 min-w-[110px] h-9 rounded-[12px] border border-[var(--border)] text-[var(--text)] font-semibold text-[12px] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <i className="ph ph-printer text-sm"></i>
+                          <span>{t('Kitchen Ticket')}</span>
+                        </button>
+                        {isOrderPaid(order) ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReceiptMode('receipt');
+                              setSelectedReceiptOrder(order);
+                            }}
+                            className="flex-1 min-w-[110px] h-9 rounded-[12px] border border-[var(--border)] text-[var(--muted)] font-semibold text-[12px] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+                          >
+                            {t('View Receipt')}
+                          </button>
+                        ) : (
+                          <span className="flex-1 min-w-[110px] h-9 rounded-[12px] border border-[var(--border)]/60 text-[var(--muted)] font-semibold text-[12px] flex items-center justify-center cursor-not-allowed" title={t('Receipts are issued only after payment')}>
+                            {t('Receipt after payment')}
+                          </span>
+                        )}
+                        {isOrderPaid(order) && !isOrderRefunded(order) && order.latest_payment?.id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRefundReason('Customer requested refund');
+                              setRefundOrder(order);
+                            }}
+                            className="h-9 px-3 rounded-[12px] border border-purple-500/40 bg-purple-500/10 text-purple-300 font-semibold text-[12px] hover:bg-purple-500/20 cursor-pointer"
+                          >
+                            {t('Refund')}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -3071,10 +4115,25 @@ export default function ManagerDashboard() {
                                     </button>
                                   )}
 
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReceiptMode('kitchen');
+                                      setSelectedReceiptOrder(order);
+                                    }}
+                                    className="h-8 w-8 rounded-lg border border-[var(--border)] bg-surface text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer shrink-0"
+                                    title={t('Print Kitchen Ticket')}
+                                  >
+                                    <i className="ph ph-printer text-sm"></i>
+                                  </button>
+
                                   {isPaid && (
                                     <button
                                       type="button"
-                                      onClick={() => setSelectedReceiptOrder(order)}
+                                      onClick={() => {
+                                        setReceiptMode('receipt');
+                                        setSelectedReceiptOrder(order);
+                                      }}
                                       className="h-8 w-8 rounded-lg border border-[var(--border)] bg-surface text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center transition-all cursor-pointer shrink-0"
                                       title={t('View Customer Receipt')}
                                     >
@@ -3485,14 +4544,43 @@ export default function ManagerDashboard() {
                                         </button>
                                       )}
 
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReceiptMode('kitchen');
+                                          setSelectedReceiptOrder(order);
+                                        }}
+                                        className="h-9 px-3.5 rounded-xl border border-[var(--border)] bg-surface text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] font-semibold text-xs inline-flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
+                                      >
+                                        <i className="ph ph-printer text-base text-[var(--accent)]"></i>
+                                        <span>{t('Kitchen Ticket')}</span>
+                                      </button>
+
                                       {isPaid && (
                                         <button
                                           type="button"
-                                          onClick={() => setSelectedReceiptOrder(order)}
+                                          onClick={() => {
+                                            setReceiptMode('receipt');
+                                            setSelectedReceiptOrder(order);
+                                          }}
                                           className="h-9 px-3.5 rounded-xl border border-[var(--border)] bg-surface text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] font-semibold text-xs inline-flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
                                         >
                                           <i className="ph ph-receipt text-base text-[var(--accent)]"></i>
                                           <span>{t('View Customer Receipt')}</span>
+                                        </button>
+                                      )}
+
+                                      {isPaid && !isOrderRefunded(order) && order.latest_payment?.id && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setRefundReason('Customer requested refund');
+                                            setRefundOrder(order);
+                                          }}
+                                          className="h-9 px-3.5 rounded-xl border border-purple-500/40 bg-purple-500/10 text-purple-300 font-semibold text-xs inline-flex items-center gap-2 hover:bg-purple-500/20 transition-colors cursor-pointer"
+                                        >
+                                          <i className="ph ph-arrow-u-up-left text-base"></i>
+                                          <span>{t('Refund Payment')}</span>
                                         </button>
                                       )}
 
@@ -3541,14 +4629,172 @@ export default function ManagerDashboard() {
                   {t('Add, edit, change prices, photos, and availability of all items.', 'ሁሉንም የምርት ዝርዝሮች፣ ዋጋዎች፣ ፎቶዎች እና መገኘታቸውን ያስተዳድሩ።')}
                 </p>
               </div>
-              <button
-                onClick={handleOpenAddItem}
-                className="h-10 px-5 rounded-[12px] bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-[13.5px] flex items-center justify-center gap-2 hover:brightness-110 transition-all shadow-sm shrink-0"
-              >
-                <i className="ph ph-plus-circle text-lg"></i>
-                <span>{t('Add Menu Item')}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowCategoryManager((prev) => !prev)}
+                  className={`h-10 px-4 rounded-[12px] border font-bold text-[13px] flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                    showCategoryManager
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                      : 'bg-surface border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)]'
+                  }`}
+                >
+                  <i className="ph ph-folders text-lg"></i>
+                  <span>{t('Manage Categories')} ({categories.length})</span>
+                </button>
+                <button
+                  onClick={handleOpenAddItem}
+                  className="h-10 px-5 rounded-[12px] bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-[13.5px] flex items-center justify-center gap-2 hover:brightness-110 transition-all shadow-sm shrink-0"
+                >
+                  <i className="ph ph-plus-circle text-lg"></i>
+                  <span>{t('Add Menu Item')}</span>
+                </button>
+              </div>
             </div>
+
+            {/* FR-M1: Category Management Panel */}
+            {showCategoryManager && (
+              <div className="bg-surface-2 border border-[var(--border)] rounded-[18px] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
+                  <div>
+                    <h3 className="font-display text-[18px] text-[var(--text)]">{t('Menu Categories')}</h3>
+                    <p className="text-[12px] text-[var(--muted)]">
+                      {t('Add, rename, reorder, or hide categories shown on the customer menu.')}
+                    </p>
+                  </div>
+                  {editingCategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingCategory(null);
+                        setCategoryForm({ name: '', icon: 'local_cafe', display_order: '0', is_active: true });
+                      }}
+                      className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer"
+                    >
+                      {t('Cancel Edit')}
+                    </button>
+                  )}
+                </div>
+
+                <form onSubmit={handleSaveCategory} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                  <div className="sm:col-span-5">
+                    <label className="block text-[11px] font-bold uppercase text-[var(--muted)] mb-1">
+                      {t('Category Name')} *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={categoryForm.name}
+                      onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value })}
+                      placeholder={t('e.g. Traditional Coffee, Fresh Juices')}
+                      className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-bold uppercase text-[var(--muted)] mb-1">
+                      {t('Icon')}
+                    </label>
+                    <select
+                      value={categoryForm.icon}
+                      onChange={(e) => setCategoryForm({ ...categoryForm, icon: e.target.value })}
+                      className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm focus:border-[var(--accent)] focus:outline-none"
+                    >
+                      <option value="local_cafe">local_cafe (Coffee)</option>
+                      <option value="coffee">coffee (Espresso)</option>
+                      <option value="emoji_food_beverage">emoji_food_beverage (Tea / Drinks)</option>
+                      <option value="lunch_dining">lunch_dining (Burgers / Fast Food)</option>
+                      <option value="local_pizza">local_pizza (Pizza)</option>
+                      <option value="bakery_dining">bakery_dining (Pastry)</option>
+                      <option value="restaurant_menu">restaurant_menu (General Food)</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold uppercase text-[var(--muted)] mb-1">
+                      {t('Order')}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={categoryForm.display_order}
+                      onChange={(e) => setCategoryForm({ ...categoryForm, display_order: e.target.value })}
+                      className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm font-mono focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="submit"
+                      disabled={isSavingCategory}
+                      className="w-full h-10 px-4 rounded-[10px] bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-xs uppercase tracking-wider hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSavingCategory ? t('Saving...') : editingCategory ? t('Update') : t('Add')}
+                    </button>
+                  </div>
+                </form>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {categories.map((cat) => {
+                    const count = menuItems.filter(
+                      (i) => i.category_slug === cat.slug || i.category?.id === cat.id
+                    ).length;
+                    const isActiveCat = cat.is_active ?? true;
+                    return (
+                      <div
+                        key={cat.id}
+                        className={`p-3 rounded-xl bg-surface border flex items-center justify-between gap-2 ${
+                          isActiveCat ? 'border-[var(--border)]' : 'border-dashed border-[var(--border)] opacity-60'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-base text-[var(--accent)]">
+                              {cat.icon || 'local_cafe'}
+                            </span>
+                            <p className="font-semibold text-sm text-[var(--text)] truncate">{tCategory(cat.name)}</p>
+                          </div>
+                          <p className="text-[11px] text-[var(--muted)] font-mono mt-0.5">
+                            #{cat.display_order ?? 0} · {count} {t('items')} · {isActiveCat ? t('Active') : t('Hidden')}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleCategoryActive(cat)}
+                            title={isActiveCat ? t('Hide Category') : t('Show Category')}
+                            className="w-7 h-7 rounded-lg border border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center cursor-pointer"
+                          >
+                            <i className={`ph ${isActiveCat ? 'ph-eye' : 'ph-eye-slash'} text-xs`}></i>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCategory(cat);
+                              setCategoryForm({
+                                name: cat.name,
+                                icon: cat.icon || 'local_cafe',
+                                display_order: String(cat.display_order ?? 0),
+                                is_active: isActiveCat,
+                              });
+                            }}
+                            title={t('Edit Category')}
+                            className="w-7 h-7 rounded-lg border border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center cursor-pointer"
+                          >
+                            <i className="ph ph-pencil-simple text-xs"></i>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCategory(cat)}
+                            title={t('Delete Category')}
+                            className="w-7 h-7 rounded-lg border border-red-500/30 text-red-500 hover:bg-red-500/10 flex items-center justify-center cursor-pointer"
+                          >
+                            <i className="ph ph-trash text-xs"></i>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Filter & Search Bar */}
             <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
@@ -3805,6 +5051,99 @@ export default function ManagerDashboard() {
                 ))
               )}
             </div>
+          </div>
+        )}
+
+        {/* CUSTOMERS TAB (FR-D13) */}
+        {activeTab === 'customers' && (
+          <div className="animate-fade-in space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="font-display text-[24px] text-[var(--text)]">{t('Customer Directory', 'የደንበኞች ዝርዝር')}</h2>
+                <p className="text-[13px] text-[var(--muted)] mt-0.5">
+                  {t('Search registered customers, check loyalty points, and inspect per-customer order history.')}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <div className="relative flex-1 sm:w-64">
+                  <i className="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]"></i>
+                  <input
+                    type="text"
+                    value={customerSearch}
+                    onChange={(e) => setCustomerSearch(e.target.value)}
+                    placeholder={t('Search name, email, or phone...')}
+                    className="w-full h-10 pl-9 pr-3 rounded-[12px] bg-surface-2 border border-[var(--border)] text-[13.5px] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchCustomers(customerSearch)}
+                  className="h-10 px-4 rounded-[12px] border border-[var(--border)] bg-surface-2 text-[var(--text)] text-[13px] font-semibold hover:border-[var(--accent)] cursor-pointer"
+                >
+                  {t('Refresh')}
+                </button>
+              </div>
+            </div>
+
+            {isLoadingCustomers ? (
+              <div className="py-12 text-center text-[var(--muted)] text-sm">{t('Loading customers...')}</div>
+            ) : customersList.length === 0 ? (
+              <div className="py-12 text-center bg-surface-2 border border-[var(--border)] rounded-[18px] text-[var(--muted)] text-sm">
+                {t('No customers matched your search.')}
+              </div>
+            ) : (
+              <div className="bg-surface-2 border border-[var(--border)] rounded-[18px] overflow-x-auto">
+                <table className="w-full text-left text-[13px] border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--border)] text-[var(--muted)] text-[11px] uppercase tracking-wider">
+                      <th className="py-3 px-4">{t('Customer')}</th>
+                      <th className="py-3 px-4">{t('Contact')}</th>
+                      <th className="py-3 px-4">{t('Orders')}</th>
+                      <th className="py-3 px-4">{t('Total Spent')}</th>
+                      <th className="py-3 px-4">{t('Loyalty Pts')}</th>
+                      <th className="py-3 px-4 text-right">{t('History')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]/60">
+                    {customersList.map((c) => {
+                      const fullName = `${c.first_name || ''} ${c.last_name || ''}`.trim() || c.username;
+                      return (
+                        <tr key={c.id} className="hover:bg-surface/40">
+                          <td className="py-3 px-4">
+                            <p className="font-semibold text-[var(--text)]">{fullName}</p>
+                            <p className="text-[11px] text-[var(--muted)] font-mono">@{c.username}</p>
+                          </td>
+                          <td className="py-3 px-4">
+                            <p className="text-[var(--text)] text-[12px]">{c.email || '—'}</p>
+                            <p className="text-[var(--muted)] text-[11.5px] font-mono">{c.phone || '—'}</p>
+                          </td>
+                          <td className="py-3 px-4 font-mono">
+                            {c.orders_count} ({c.paid_orders_count} {t('paid')})
+                          </td>
+                          <td className="py-3 px-4 font-mono font-bold text-[var(--accent)]">
+                            {Number(c.total_spent_etb || 0).toFixed(2)} {birr}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 text-[11.5px] font-bold">
+                              {c.loyalty_points} pts
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenCustomerHistory(c)}
+                              className="h-8 px-3 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] text-xs font-bold hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)] transition-colors cursor-pointer"
+                            >
+                              {t('View Orders')}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
@@ -4073,6 +5412,233 @@ export default function ManagerDashboard() {
                     ))}
                   </div>
                 </div>
+
+                {/* §14 Staff Shift & Activity Summary */}
+                <div className="bg-surface-2 border border-[var(--border)] rounded-[18px] p-6">
+                  <h3 className="font-display text-[20px] text-[var(--text)] mb-4 flex items-center gap-2">
+                    <i className="ph ph-identification-badge text-[var(--accent)]"></i>
+                    {t('Staff Shift & Activity Summary')}
+                  </h3>
+                  {staffShifts.length === 0 ? (
+                    <p className="text-sm text-[var(--muted)]">{t('No staff shift activity recorded for this range.')}</p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-[13px] border-collapse">
+                        <thead>
+                          <tr className="border-b border-[var(--border)] text-[var(--muted)] text-[11px] uppercase">
+                            <th className="py-2.5 px-3">{t('Staff')}</th>
+                            <th className="py-2.5 px-3">{t('Role')}</th>
+                            <th className="py-2.5 px-3">{t('Orders Handled')}</th>
+                            <th className="py-2.5 px-3">{t('Payments Approved')}</th>
+                            <th className="py-2.5 px-3">{t('Refunds')}</th>
+                            <th className="py-2.5 px-3">{t('Last Activity')}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border)]/50">
+                          {staffShifts.map((s) => (
+                            <tr key={s.id}>
+                              <td className="py-2.5 px-3 font-semibold text-[var(--text)]">
+                                {s.full_name} <span className="text-xs text-[var(--muted)]">(@{s.username})</span>
+                              </td>
+                              <td className="py-2.5 px-3">{s.role}</td>
+                              <td className="py-2.5 px-3 font-mono">{s.orders_handled_count}</td>
+                              <td className="py-2.5 px-3 font-mono">{s.payments_approved_count}</td>
+                              <td className="py-2.5 px-3 font-mono">{s.refunds_processed_count}</td>
+                              <td className="py-2.5 px-3 text-xs text-[var(--muted)]">
+                                {s.last_activity_at ? formatDateTimeForLanguage(s.last_activity_at, language) : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* §10: Admin System Health Diagnostics */}
+                <div className="bg-surface-2 border border-[var(--border)] rounded-[18px] p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-[20px] text-[var(--text)] flex items-center gap-2">
+                        <i className="ph ph-heartbeat text-[var(--accent)]"></i>
+                        {t('System Health & Webhook Diagnostics')}
+                      </h3>
+                      <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
+                        {t('Database, Redis cache, failed payments, webhook errors, and stuck orders (last 24h).')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {systemHealth && (
+                        <span
+                          className={`px-3 py-1 rounded-full text-[11px] font-bold uppercase ${
+                            systemHealth.status === 'healthy'
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/40'
+                              : systemHealth.status === 'degraded'
+                              ? 'bg-amber-500/15 text-amber-400 border border-amber-500/40'
+                              : 'bg-red-500/15 text-red-400 border border-red-500/40'
+                          }`}
+                        >
+                          {systemHealth.status}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void fetchSystemHealth()}
+                        disabled={isLoadingSystemHealth}
+                        className="h-9 px-3 rounded-[10px] border border-[var(--border)] text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+                      >
+                        {isLoadingSystemHealth ? t('Checking...') : t('Refresh')}
+                      </button>
+                    </div>
+                  </div>
+                  {systemHealth && (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                        <div className="p-3 rounded-xl bg-surface border border-[var(--border)]">
+                          <p className="text-[10.5px] uppercase text-[var(--muted)] font-bold">{t('Primary DB')}</p>
+                          <p className="text-sm font-mono font-bold text-emerald-400 mt-1">
+                            {systemHealth.database.primary.status.toUpperCase()}
+                          </p>
+                        </div>
+                        <div className="p-3 rounded-xl bg-surface border border-[var(--border)]">
+                          <p className="text-[10.5px] uppercase text-[var(--muted)] font-bold">{t('Cache / Redis')}</p>
+                          <p className="text-sm font-mono font-bold text-[var(--text)] mt-1">
+                            {systemHealth.cache.status.toUpperCase()}
+                          </p>
+                        </div>
+                        <div className="p-3 rounded-xl bg-surface border border-[var(--border)]">
+                          <p className="text-[10.5px] uppercase text-[var(--muted)] font-bold">{t('Failed Pay (24h)')}</p>
+                          <p className={`text-lg font-mono font-bold mt-0.5 ${systemHealth.metrics.failed_payments_24h > 0 ? 'text-red-400' : 'text-[var(--text)]'}`}>
+                            {systemHealth.metrics.failed_payments_24h}
+                          </p>
+                        </div>
+                        <div className="p-3 rounded-xl bg-surface border border-[var(--border)]">
+                          <p className="text-[10.5px] uppercase text-[var(--muted)] font-bold">{t('Webhook Errors')}</p>
+                          <p className={`text-lg font-mono font-bold mt-0.5 ${systemHealth.metrics.webhook_errors_24h > 0 ? 'text-amber-400' : 'text-[var(--text)]'}`}>
+                            {systemHealth.metrics.webhook_errors_24h}
+                          </p>
+                        </div>
+                        <div className="p-3 rounded-xl bg-surface border border-[var(--border)]">
+                          <p className="text-[10.5px] uppercase text-[var(--muted)] font-bold">{t('Stale Pending')}</p>
+                          <p className="text-lg font-mono font-bold text-[var(--text)] mt-0.5">
+                            {systemHealth.metrics.stale_pending_payments}
+                          </p>
+                        </div>
+                        <div className="p-3 rounded-xl bg-surface border border-[var(--border)]">
+                          <p className="text-[10.5px] uppercase text-[var(--muted)] font-bold">{t('Stuck Orders')}</p>
+                          <p className={`text-lg font-mono font-bold mt-0.5 ${systemHealth.metrics.stuck_orders_count > 0 ? 'text-amber-400' : 'text-[var(--text)]'}`}>
+                            {systemHealth.metrics.stuck_orders_count}
+                          </p>
+                        </div>
+                      </div>
+                      {systemHealth.recent_payment_issues.length > 0 && (
+                        <div className="overflow-x-auto max-h-56 overflow-y-auto border border-[var(--border)] rounded-xl">
+                          <table className="w-full text-left text-[12px] border-collapse">
+                            <thead>
+                              <tr className="border-b border-[var(--border)] text-[var(--muted)] text-[10.5px] uppercase bg-surface">
+                                <th className="py-2 px-3">{t('Tx Ref')}</th>
+                                <th className="py-2 px-3">{t('Order')}</th>
+                                <th className="py-2 px-3">{t('Method')}</th>
+                                <th className="py-2 px-3">{t('Status')}</th>
+                                <th className="py-2 px-3">{t('Reason')}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[var(--border)]/50">
+                              {systemHealth.recent_payment_issues.map((issue) => (
+                                <tr key={issue.tx_ref}>
+                                  <td className="py-2 px-3 font-mono text-[var(--text)]">{issue.tx_ref}</td>
+                                  <td className="py-2 px-3 font-mono text-[var(--accent)]">{issue.order_number}</td>
+                                  <td className="py-2 px-3">{issue.payment_method}</td>
+                                  <td className="py-2 px-3 font-bold text-red-400">{issue.status}</td>
+                                  <td className="py-2 px-3 text-[var(--muted)] truncate max-w-xs">{issue.failure_reason || '—'}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* FR-D11: Persistent Audit Log Viewer */}
+                <div className="bg-surface-2 border border-[var(--border)] rounded-[18px] p-6 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-[20px] text-[var(--text)] flex items-center gap-2">
+                        <i className="ph ph-shield-check text-[var(--accent)]"></i>
+                        {t('Audit Trail (Sensitive Actions)')}
+                      </h3>
+                      <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
+                        {t('Tracks price updates, payment approvals, refunds, delivery zone edits, and role changes.')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={auditSearch}
+                        onChange={(e) => setAuditSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            void fetchAuditLogs(auditSearch);
+      void fetchSystemHealth();
+                          }
+                        }}
+                        placeholder={t('Filter by action, actor, or target...')}
+                        className="h-9 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none w-52"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void fetchAuditLogs(auditSearch)}
+                        disabled={isLoadingAuditLogs}
+                        className="h-9 px-3 rounded-[10px] border border-[var(--border)] text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+                      >
+                        {isLoadingAuditLogs ? t('Loading...') : t('Refresh')}
+                      </button>
+                    </div>
+                  </div>
+                  {auditLogs.length === 0 ? (
+                    <p className="text-sm text-[var(--muted)]">{t('No audit events recorded yet.')}</p>
+                  ) : (
+                    <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                      <table className="w-full text-left text-[12.5px] border-collapse">
+                        <thead>
+                          <tr className="border-b border-[var(--border)] text-[var(--muted)] text-[11px] uppercase">
+                            <th className="py-2 px-3">{t('When')}</th>
+                            <th className="py-2 px-3">{t('Actor')}</th>
+                            <th className="py-2 px-3">{t('Action')}</th>
+                            <th className="py-2 px-3">{t('Target')}</th>
+                            <th className="py-2 px-3">{t('Details')}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border)]/50">
+                          {auditLogs.map((entry) => (
+                            <tr key={entry.id}>
+                              <td className="py-2 px-3 text-[11.5px] text-[var(--muted)] whitespace-nowrap">
+                                {formatDateTimeForLanguage(entry.created_at, language, { includeYear: true })}
+                              </td>
+                              <td className="py-2 px-3 font-semibold text-[var(--text)] whitespace-nowrap">
+                                {entry.actor_username || 'system'}
+                                {entry.actor_role && (
+                                  <span className="ml-1.5 text-[10px] font-mono text-[var(--muted)]">({entry.actor_role})</span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 font-mono text-[11.5px] text-[var(--accent)] whitespace-nowrap">
+                                {entry.action}
+                              </td>
+                              <td className="py-2 px-3 font-mono text-[11.5px] text-[var(--text)] whitespace-nowrap">
+                                {entry.target_type}{entry.target_id ? ` #${entry.target_id}` : ''}
+                              </td>
+                              <td className="py-2 px-3 text-[11px] text-[var(--muted)] font-mono max-w-xs truncate">
+                                {entry.details && Object.keys(entry.details).length > 0 ? JSON.stringify(entry.details) : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -4218,6 +5784,146 @@ export default function ManagerDashboard() {
                     )}
                   </button>
                 </form>
+
+                {/* FR-D7: Operational Settings (Default Prep Time, Tax Rate, Address) */}
+                <div className="pt-6 mt-6 border-t border-[var(--border)]">
+                  <div className="flex items-center gap-2.5 mb-4">
+                    <div className="w-8 h-8 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
+                      <i className="ph ph-sliders text-lg"></i>
+                    </div>
+                    <div>
+                      <h4 className="font-display text-[17px] text-[var(--text)]">{t('Operational & Tax Settings')}</h4>
+                      <p className="text-[11.5px] text-[var(--muted)]">
+                        {t('Server-side checkout tax rate and default kitchen preparation time.')}
+                      </p>
+                    </div>
+                  </div>
+                  <form onSubmit={handleSaveOpsSettings} className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                          {t('Default Prep Time (min)')}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={240}
+                          required
+                          value={opsSettingsForm.default_prep_minutes}
+                          onChange={(e) => setOpsSettingsForm({ ...opsSettingsForm, default_prep_minutes: e.target.value })}
+                          className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm font-mono focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                          {t('Tax / VAT Rate (%)')}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={50}
+                          step="0.01"
+                          required
+                          value={opsSettingsForm.tax_rate_percent}
+                          onChange={(e) => setOpsSettingsForm({ ...opsSettingsForm, tax_rate_percent: e.target.value })}
+                          className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm font-mono focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                        {t('Primary Pickup Address')}
+                      </label>
+                      <input
+                        type="text"
+                        value={opsSettingsForm.address}
+                        onChange={(e) => setOpsSettingsForm({ ...opsSettingsForm, address: e.target.value })}
+                        className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                          {t('Min Order Subtotal')} ({birr})
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="1"
+                          value={opsSettingsForm.min_order_etb}
+                          onChange={(e) => setOpsSettingsForm({ ...opsSettingsForm, min_order_etb: e.target.value })}
+                          className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm font-mono focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                          {t('Max Items / Order')}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={200}
+                          value={opsSettingsForm.max_items_per_order}
+                          onChange={(e) => setOpsSettingsForm({ ...opsSettingsForm, max_items_per_order: e.target.value })}
+                          className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm font-mono focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-surface border border-[var(--border)] space-y-2.5">
+                      <label className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--text)] cursor-pointer">
+                        <span>{t('Allow Cash on Delivery / Pay at Cafe')}</span>
+                        <input
+                          type="checkbox"
+                          checked={opsSettingsForm.allow_cash_on_delivery}
+                          onChange={(e) => setOpsSettingsForm({ ...opsSettingsForm, allow_cash_on_delivery: e.target.checked })}
+                          className="w-4 h-4 rounded text-[var(--accent)]"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--text)] cursor-pointer">
+                        <span>{t('Busy Mode (add extra prep time)')}</span>
+                        <input
+                          type="checkbox"
+                          checked={opsSettingsForm.busy_mode}
+                          onChange={(e) => setOpsSettingsForm({ ...opsSettingsForm, busy_mode: e.target.checked })}
+                          className="w-4 h-4 rounded text-[var(--accent)]"
+                        />
+                      </label>
+                      {opsSettingsForm.busy_mode && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-[var(--border)]/60">
+                          <div>
+                            <label className="block text-[10.5px] font-bold uppercase text-[var(--muted)] mb-1">
+                              {t('Extra Prep Buffer (min)')}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={120}
+                              value={opsSettingsForm.busy_extra_prep_minutes}
+                              onChange={(e) => setOpsSettingsForm({ ...opsSettingsForm, busy_extra_prep_minutes: e.target.value })}
+                              className="w-full h-9 px-2.5 rounded-lg bg-surface-2 border border-[var(--border)] text-xs font-mono text-[var(--text)]"
+                            />
+                          </div>
+                          <label className="flex items-center gap-2 text-xs text-amber-400 font-semibold cursor-pointer self-end pb-1.5">
+                            <input
+                              type="checkbox"
+                              checked={opsSettingsForm.busy_pause_orders}
+                              onChange={(e) => setOpsSettingsForm({ ...opsSettingsForm, busy_pause_orders: e.target.checked })}
+                              className="w-4 h-4 rounded text-amber-500"
+                            />
+                            <span>{t('Pause New Orders')}</span>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isSavingOpsSettings}
+                      className="w-full h-10 rounded-[10px] border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)] font-bold text-xs uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSavingOpsSettings ? t('Saving...') : t('Save Operational & Tax Settings')}
+                    </button>
+                  </form>
+                </div>
               </div>
 
               {/* BRANCHES LIST */}
@@ -4434,6 +6140,140 @@ export default function ManagerDashboard() {
               )}
             </div>
 
+            {/* FR-D6: DELIVERY ZONES & FEES MANAGEMENT */}
+            <div className="bg-surface-2 border border-[var(--border)] rounded-[20px] p-6 shadow-sm space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
+                    <i className="ph ph-moped text-lg"></i>
+                  </div>
+                  <div>
+                    <h3 className="font-display text-[20px] text-[var(--text)]">{t('Delivery Zones & Fees')}</h3>
+                    <p className="text-[12.5px] text-[var(--muted)]">
+                      {t('Add neighborhoods, adjust ETB delivery fees, or pause specific delivery zones.')}
+                    </p>
+                  </div>
+                </div>
+                {editingZone && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingZone(null);
+                      setZoneForm({ name: '', delivery_fee_etb: '50.00', is_active: true });
+                    }}
+                    className="text-xs font-semibold text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer"
+                  >
+                    {t('Cancel Edit')}
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={handleSaveZone} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                <div className="sm:col-span-5">
+                  <label className="block text-[11px] font-bold uppercase text-[var(--muted)] mb-1">
+                    {t('Zone Name')} *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={zoneForm.name}
+                    onChange={(e) => setZoneForm({ ...zoneForm, name: e.target.value })}
+                    placeholder={t('e.g. Bole, Kazanchis, CMC')}
+                    className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-bold uppercase text-[var(--muted)] mb-1">
+                    {t('Delivery Fee')} ({birr}) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    required
+                    value={zoneForm.delivery_fee_etb}
+                    onChange={(e) => setZoneForm({ ...zoneForm, delivery_fee_etb: e.target.value })}
+                    className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm font-mono focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex items-center h-10">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-[var(--text)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={zoneForm.is_active}
+                      onChange={(e) => setZoneForm({ ...zoneForm, is_active: e.target.checked })}
+                      className="w-4 h-4 rounded text-[var(--accent)]"
+                    />
+                    <span>{t('Active')}</span>
+                  </label>
+                </div>
+                <div className="sm:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={isSavingZone}
+                    className="w-full h-10 px-4 rounded-[10px] bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-xs uppercase tracking-wider hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSavingZone ? t('Saving...') : editingZone ? t('Update') : t('Add Zone')}
+                  </button>
+                </div>
+              </form>
+
+              {deliveryZones.length === 0 ? (
+                <p className="text-xs text-[var(--muted)] py-3">{t('No delivery zones configured yet.')}</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {deliveryZones.map((zone) => (
+                    <div
+                      key={zone.id}
+                      className={`p-3.5 rounded-xl bg-surface border flex items-center justify-between gap-2 ${
+                        zone.is_active ? 'border-[var(--border)]' : 'border-dashed border-[var(--border)] opacity-60'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-[var(--text)] truncate">{zone.name}</p>
+                        <p className="text-xs font-mono text-[var(--accent)] mt-0.5">
+                          {Number(zone.delivery_fee_etb).toFixed(2)} {birr} · {zone.is_active ? t('Active') : t('Paused')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleZoneActive(zone)}
+                          title={zone.is_active ? t('Pause Zone') : t('Activate Zone')}
+                          className="w-7 h-7 rounded-lg border border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center cursor-pointer"
+                        >
+                          <i className={`ph ${zone.is_active ? 'ph-pause' : 'ph-play'} text-xs`}></i>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingZone(zone);
+                            setZoneForm({
+                              name: zone.name,
+                              delivery_fee_etb: String(zone.delivery_fee_etb),
+                              is_active: zone.is_active,
+                            });
+                          }}
+                          title={t('Edit Zone')}
+                          className="w-7 h-7 rounded-lg border border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] flex items-center justify-center cursor-pointer"
+                        >
+                          <i className="ph ph-pencil-simple text-xs"></i>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteZone(zone)}
+                          title={t('Delete Zone')}
+                          className="w-7 h-7 rounded-lg border border-red-500/30 text-red-500 hover:bg-red-500/10 flex items-center justify-center cursor-pointer"
+                        >
+                          <i className="ph ph-trash text-xs"></i>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* HOMEPAGE IMAGES & SLIDESHOWS */}
             <div className="bg-surface-2 border border-[var(--border)] rounded-[20px] p-6 shadow-sm space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
@@ -4625,6 +6465,128 @@ export default function ManagerDashboard() {
               </div>
             </div>
 
+            {/* §14 CUSTOM HOLIDAY & CLOSED DAYS */}
+            <div className="bg-surface-2 border border-[var(--border)] rounded-[20px] p-6 shadow-sm space-y-5">
+              <div className="pb-3 border-b border-[var(--border)]">
+                <h3 className="font-display text-[20px] text-[var(--text)] flex items-center gap-2">
+                  <i className="ph ph-calendar-x text-[var(--accent)]"></i>
+                  {t('Holiday & Closed Days')}
+                </h3>
+                <p className="text-[13px] text-[var(--muted)] mt-1">
+                  {t('Block specific calendar dates when the cafe is closed so customers see the holiday notice automatically.')}
+                </p>
+              </div>
+              <form onSubmit={handleSaveHoliday} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-[var(--muted)] mb-1">{t('Date')}</label>
+                  <input
+                    type="date"
+                    required
+                    value={holidayDate}
+                    onChange={(e) => setHolidayDate(e.target.value)}
+                    className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-[var(--muted)] mb-1">{t('Reason')}</label>
+                  <input
+                    type="text"
+                    value={holidayReason}
+                    onChange={(e) => setHolidayReason(e.target.value)}
+                    placeholder={t('e.g. Meskel Holiday Closure')}
+                    className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isSavingHoliday}
+                  className="h-10 px-4 rounded-[10px] bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-sm hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                >
+                  {isSavingHoliday ? t('Saving...') : t('Add Holiday Closure')}
+                </button>
+              </form>
+              {holidays.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {holidays.map((h) => (
+                    <div key={h.id} className="p-3 rounded-xl bg-surface border border-[var(--border)] flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-xs font-bold text-[var(--text)]">{h.date}</p>
+                        <p className="text-xs text-[var(--muted)]">{h.reason}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteHoliday(h.id)}
+                        className="w-8 h-8 rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/15 flex items-center justify-center cursor-pointer"
+                        title={t('Remove')}
+                      >
+                        <i className="ph ph-trash text-sm"></i>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* §14 PRINTABLE TABLE QR CODE GENERATOR */}
+            <div className="bg-surface-2 border border-[var(--border)] rounded-[20px] p-6 shadow-sm space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+                <div>
+                  <h3 className="font-display text-[20px] text-[var(--text)] flex items-center gap-2">
+                    <i className="ph ph-qr-code text-[var(--accent)]"></i>
+                    {t('Table QR Code Cards')}
+                  </h3>
+                  <p className="text-[13px] text-[var(--muted)] mt-1">
+                    {t('Print table QR tent cards. Scanning opens the storefront with that table pre-selected for Dine-In.')}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-[var(--muted)]">{t('Tables')}:</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={qrTableCount}
+                    onChange={(e) => setQrTableCount(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
+                    className="w-16 h-9 px-2 rounded-lg bg-surface border border-[var(--border)] text-center text-sm font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="h-9 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <i className="ph ph-printer text-sm"></i>
+                    <span>{t('Print QR Cards')}</span>
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                {Array.from({ length: qrTableCount }, (_, idx) => {
+                  const tableNum = idx + 1;
+                  const targetUrl = `${qrOrigin}/?table=${tableNum}`;
+                  const matrix = generateQrMatrix(targetUrl);
+                  const svgPath = qrMatrixToSvgPath(matrix);
+                  const size = matrix.length;
+                  return (
+                    <div key={tableNum} className="p-4 rounded-2xl bg-white text-black border border-[var(--border)] flex flex-col items-center text-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-neutral-700">
+                        {t('Table')} {tableNum}
+                      </span>
+                      <svg
+                        viewBox={`-2 -2 ${size + 4} ${size + 4}`}
+                        className="w-28 h-28"
+                        role="img"
+                        aria-label={`Table ${tableNum} QR code`}
+                      >
+                        <rect x={-2} y={-2} width={size + 4} height={size + 4} fill="#ffffff" />
+                        <path d={svgPath} fill="#111111" />
+                      </svg>
+                      <span className="text-[10px] font-mono text-neutral-500 break-all">/?table={tableNum}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* PAYMENT ACCOUNTS (TELEBIRR, CBE, AWASH, E-BIRR) */}
             <div className="bg-surface-2 border border-[var(--border)] rounded-[20px] p-6 shadow-sm space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
@@ -4731,6 +6693,187 @@ export default function ManagerDashboard() {
                   ))
                 )}
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 7: STAFF & ROLES MANAGEMENT (ADMIN ONLY, SRS FR-D10) */}
+        {activeTab === 'staff' && user.role === 'ADMIN' && (
+          <div className="space-y-6 animate-fade-in">
+            <div className="bg-surface-2 border border-[var(--border)] rounded-[20px] p-5 sm:p-6 shadow-sm space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
+                      <i className="ph ph-users-three text-xl"></i>
+                    </div>
+                    <h2 className="font-display text-[22px] sm:text-[26px] text-[var(--text)]">
+                      {t('Staff Account Management', 'የሠራተኞች መለያ አስተዳደር')}
+                    </h2>
+                  </div>
+                  <p className="text-[13.5px] text-[var(--muted)] mt-1">
+                    {t(
+                      'Create, update, assign roles (Admin / Manager), and activate or deactivate staff accounts without leaving the dashboard.',
+                      'የሠራተኛ መለያዎችን ይፍጠሩ፣ ሚና (አስተዳዳሪ / ሥራ አስኪያጅ) ይመድቡ እና መዳረሻን ያስተዳድሩ።'
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenAddStaff}
+                  className="h-10 px-5 rounded-[12px] bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-[13.5px] flex items-center justify-center gap-2 hover:brightness-110 transition-all shadow-sm shrink-0 cursor-pointer"
+                >
+                  <i className="ph ph-user-plus text-lg"></i>
+                  <span>{t('Add Staff Member', 'አዲስ ሠራተኛ ጨምር')}</span>
+                </button>
+              </div>
+
+              {/* Search & Role Filter Bar */}
+              <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+                <div className="relative flex-1 max-w-md">
+                  <i className="ph ph-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"></i>
+                  <input
+                    type="text"
+                    value={staffSearch}
+                    onChange={(e) => setStaffSearch(e.target.value)}
+                    placeholder={t('Search by name, email, username, or phone...', 'በስም፣ ኢሜይል፣ የተጠቃሚ ስም ወይም ስልክ ይፈልጉ...')}
+                    className="w-full h-10 pl-10 pr-4 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[13.5px] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {([
+                    { key: 'STAFF', label: t('Staff Only', 'ሠራተኞች ብቻ') },
+                    { key: 'ADMIN', label: t('Admins', 'አስተዳዳሪዎች') },
+                    { key: 'MANAGER', label: t('Managers', 'ሥራ አስኪያጆች') },
+                    { key: 'ALL', label: t('All Users', 'ሁሉም ተጠቃሚዎች') },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setStaffRoleFilter(opt.key)}
+                      className={`h-9 px-3.5 rounded-[10px] text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                        staffRoleFilter === opt.key
+                          ? 'bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs'
+                          : 'bg-surface border border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Staff Table / Cards */}
+              {isLoadingStaff ? (
+                <div className="py-12 text-center text-[var(--muted)]">
+                  <i className="ph ph-spinner animate-spin text-2xl text-[var(--accent)]"></i>
+                  <p className="mt-2 text-sm">{t('Loading staff accounts...', 'የሠራተኛ መለያዎችን በመጫን ላይ...')}</p>
+                </div>
+              ) : staffMembers.length === 0 ? (
+                <div className="py-12 text-center text-[var(--muted)] bg-surface rounded-[16px] border border-[var(--border)]">
+                  <i className="ph ph-users text-3xl mb-2 block opacity-60"></i>
+                  <p className="text-sm">{t('No matching accounts found.', 'ምንም ተዛማጅ መለያ አልተገኘም።')}</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {staffMembers.map((member) => {
+                    const isSelf = member.id === user.id;
+                    const displayName = [member.first_name, member.last_name].filter(Boolean).join(' ') || member.username;
+                    const roleBadgeClass =
+                      member.role === 'ADMIN'
+                        ? 'bg-purple-100 text-purple-800 border-purple-300 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
+                        : member.role === 'MANAGER'
+                        ? 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                        : 'bg-stone-100 text-stone-700 border-stone-300 dark:bg-stone-800 dark:text-stone-300 dark:border-stone-700';
+
+                    return (
+                      <div
+                        key={member.id}
+                        className={`p-4 rounded-[16px] bg-surface border transition-all flex flex-col justify-between gap-4 ${
+                          member.is_active ? 'border-[var(--border)] shadow-xs' : 'border-dashed border-[var(--border)] opacity-70'
+                        }`}
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className="font-bold text-[15.5px] text-[var(--text)] truncate">{displayName}</h3>
+                                {isSelf && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--accent-soft)] text-[var(--accent)]">
+                                    {t('You', 'እርስዎ')}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[12px] font-mono text-[var(--muted)] truncate">@{member.username}</p>
+                            </div>
+                            <span className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider border shrink-0 ${roleBadgeClass}`}>
+                              {member.role}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1.5 text-[12.5px] text-[var(--muted)]">
+                            <p className="flex items-center gap-2 truncate">
+                              <i className="ph ph-envelope text-sm text-[var(--accent)] shrink-0"></i>
+                              <span className="truncate text-[var(--text)]">{member.email || '—'}</span>
+                            </p>
+                            <p className="flex items-center gap-2 truncate">
+                              <i className="ph ph-phone text-sm text-[var(--accent)] shrink-0"></i>
+                              <span className="font-mono">{member.phone || '—'}</span>
+                            </p>
+                            <p className="flex items-center gap-2">
+                              <i className="ph ph-calendar text-sm text-[var(--accent)] shrink-0"></i>
+                              <span>
+                                {t('Joined', 'የተቀላቀለበት')}: {formatDateForLanguage(member.date_joined, language, { includeYear: true })}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border)]">
+                          <button
+                            type="button"
+                            disabled={isSelf}
+                            onClick={() => handleToggleStaffActive(member)}
+                            className={`h-8 px-3 rounded-[10px] text-[12px] font-semibold border transition-colors flex items-center gap-1.5 ${
+                              isSelf
+                                ? 'opacity-50 cursor-not-allowed border-[var(--border)] text-[var(--muted)]'
+                                : member.is_active
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 cursor-pointer'
+                                : 'border-stone-300 bg-stone-100 text-stone-700 hover:bg-stone-200 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300 cursor-pointer'
+                            }`}
+                          >
+                            <span className={`w-2 h-2 rounded-full ${member.is_active ? 'bg-emerald-500' : 'bg-stone-400'}`}></span>
+                            <span>{member.is_active ? t('Active') : t('Inactive')}</span>
+                          </button>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditStaff(member)}
+                              className="h-8 px-2.5 rounded-[10px] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--accent)] hover:border-[var(--accent)] flex items-center gap-1 text-[12px] font-semibold transition-colors cursor-pointer"
+                              title={t('Edit Staff Member', 'ሠራተኛ አርትዕ')}
+                            >
+                              <i className="ph ph-pencil-simple text-sm"></i>
+                              <span>{t('Edit', 'አርትዕ')}</span>
+                            </button>
+                            {!isSelf && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteConfirmStaff(member)}
+                                className="w-8 h-8 rounded-[10px] border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/50 flex items-center justify-center transition-colors cursor-pointer"
+                                title={t('Delete Account')}
+                              >
+                                <i className="ph ph-trash text-sm"></i>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -4993,6 +7136,123 @@ export default function ManagerDashboard() {
                     {t('Signature Item')}
                   </span>
                 </label>
+
+                <label className="flex items-center gap-2.5 cursor-pointer text-[14px] font-medium text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    checked={itemForm.is_daily_special}
+                    onChange={(e) => setItemForm({ ...itemForm, is_daily_special: e.target.checked })}
+                    className="w-4 h-4 rounded text-[var(--accent)] focus:ring-0 cursor-pointer"
+                  />
+                  <span>{t('Daily Special')}</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 cursor-pointer text-[14px] font-medium text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    checked={itemForm.is_popular}
+                    onChange={(e) => setItemForm({ ...itemForm, is_popular: e.target.checked })}
+                    className="w-4 h-4 rounded text-[var(--accent)] focus:ring-0 cursor-pointer"
+                  />
+                  <span>{t('Popular')}</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 cursor-pointer text-[14px] font-medium text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    checked={itemForm.is_new}
+                    onChange={(e) => setItemForm({ ...itemForm, is_new: e.target.checked })}
+                    className="w-4 h-4 rounded text-[var(--accent)] focus:ring-0 cursor-pointer"
+                  />
+                  <span>{t('New')}</span>
+                </label>
+              </div>
+
+              {/* Time-window availability (FR-M7) */}
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                    {t('Available From')}
+                  </label>
+                  <input
+                    type="time"
+                    value={itemForm.available_from}
+                    onChange={(e) => setItemForm({ ...itemForm, available_from: e.target.value })}
+                    className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                    {t('Available Until')}
+                  </label>
+                  <input
+                    type="time"
+                    value={itemForm.available_until}
+                    onChange={(e) => setItemForm({ ...itemForm, available_until: e.target.value })}
+                    className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--border)] text-[var(--text)] text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Dietary Tags & Allergens (FR-M8) */}
+              <div className="space-y-2 pt-1">
+                <p className="text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider">{t('Dietary Tags')}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {['Vegan', 'Vegetarian', 'Gluten-Free', 'Dairy-Free', 'Nut-Free', 'Halal', 'Spicy'].map((tag) => {
+                    const active = itemForm.dietary_tags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() =>
+                          setItemForm((prev) => ({
+                            ...prev,
+                            dietary_tags: active
+                              ? prev.dietary_tags.filter((x) => x !== tag)
+                              : [...prev.dietary_tags, tag],
+                          }))
+                        }
+                        className={`px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
+                          active
+                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                            : 'bg-surface border-[var(--border)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {t(tag)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <p className="text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider">{t('Allergens')}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {['Dairy', 'Gluten', 'Nuts', 'Soy', 'Eggs', 'Sesame'].map((allergen) => {
+                    const active = itemForm.allergens.includes(allergen);
+                    return (
+                      <button
+                        key={allergen}
+                        type="button"
+                        onClick={() =>
+                          setItemForm((prev) => ({
+                            ...prev,
+                            allergens: active
+                              ? prev.allergens.filter((x) => x !== allergen)
+                              : [...prev.allergens, allergen],
+                          }))
+                        }
+                        className={`px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
+                          active
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                            : 'bg-surface border-[var(--border)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {t(allergen)}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="flex gap-3 pt-4 border-t border-[var(--border)]">
@@ -5429,12 +7689,125 @@ export default function ManagerDashboard() {
         </div>
       )}
 
-      {/* RECEIPT MODAL */}
+      {/* RECEIPT / KITCHEN TICKET MODAL */}
       {selectedReceiptOrder && (
         <ReceiptModal
           onClose={() => setSelectedReceiptOrder(null)}
-          order={selectedReceiptOrder}
+          mode={receiptMode}
+          order={{
+            ...selectedReceiptOrder,
+            estimated_prep_minutes: selectedReceiptOrder.estimated_prep_minutes ?? undefined,
+          }}
         />
+      )}
+
+      {/* PAYMENT REFUND MODAL (FR-P8) */}
+      {refundOrder && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain animate-fade-in"
+          onClick={() => { if (!isRefundingPayment) setRefundOrder(null); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-surface-2 border border-purple-500/35 rounded-[22px] max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4 text-[var(--text)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
+              <h3 className="font-display text-lg font-bold">{t('Issue Refund')} · #{refundOrder.order_number}</h3>
+              <button
+                type="button"
+                disabled={isRefundingPayment}
+                onClick={() => setRefundOrder(null)}
+                className="w-8 h-8 rounded-full border border-[var(--border)] flex items-center justify-center text-[var(--muted)] cursor-pointer"
+              >
+                <i className="ph ph-x"></i>
+              </button>
+            </div>
+            <p className="text-xs text-[var(--muted)]">
+              {t('Amount')}: <strong className="text-[var(--text)]">{refundOrder.total_amount_etb} {birr}</strong>
+            </p>
+            <div>
+              <label className="block text-xs font-bold uppercase text-[var(--muted)] mb-1">{t('Refund Reason')}</label>
+              <textarea
+                rows={3}
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value)}
+                className="w-full p-3 rounded-xl bg-surface border border-[var(--border)] text-sm text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={isRefundingPayment}
+                onClick={() => setRefundOrder(null)}
+                className="flex-1 h-10 rounded-xl border border-[var(--border)] text-xs font-semibold text-[var(--muted)] cursor-pointer"
+              >
+                {t('Cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={isRefundingPayment}
+                onClick={() => void handleRefundPayment()}
+                className="flex-1 h-10 rounded-xl bg-purple-600 text-white text-xs font-bold hover:bg-purple-700 disabled:opacity-50 cursor-pointer"
+              >
+                {isRefundingPayment ? t('Processing...') : t('Confirm Refund')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOMER ORDER HISTORY MODAL (FR-D13) */}
+      {selectedCustomerHistory && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain animate-fade-in"
+          onClick={() => setSelectedCustomerHistory(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto text-[var(--text)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
+              <div>
+                <h3 className="font-display text-lg font-bold">
+                  {selectedCustomerHistory.customer.first_name || selectedCustomerHistory.customer.username}
+                </h3>
+                <p className="text-xs text-[var(--muted)]">
+                  {selectedCustomerHistory.customer.email} · {selectedCustomerHistory.customer.loyalty_points} pts
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCustomerHistory(null)}
+                className="w-8 h-8 rounded-full border border-[var(--border)] flex items-center justify-center text-[var(--muted)] cursor-pointer"
+              >
+                <i className="ph ph-x"></i>
+              </button>
+            </div>
+            {isLoadingCustomerHistory ? (
+              <p className="py-6 text-center text-sm text-[var(--muted)]">{t('Loading customer orders...')}</p>
+            ) : selectedCustomerHistory.orders.length === 0 ? (
+              <p className="py-6 text-center text-sm text-[var(--muted)]">{t('No orders placed yet.')}</p>
+            ) : (
+              <div className="space-y-2.5">
+                {selectedCustomerHistory.orders.map((ord) => (
+                  <div key={ord.id} className="p-3 rounded-xl bg-surface border border-[var(--border)] flex items-center justify-between gap-3 text-xs">
+                    <div>
+                      <p className="font-mono font-bold text-[var(--text)]">#{ord.order_number}</p>
+                      <p className="text-[var(--muted)]">{formatDateTimeForLanguage(ord.created_at, language)} · {ord.status}</p>
+                    </div>
+                    <span className="font-mono font-bold text-[var(--accent)]">
+                      {Number(ord.total_amount_etb).toFixed(2)} {birr}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* PAYMENT REJECTION MODAL */}
@@ -5794,6 +8167,238 @@ export default function ManagerDashboard() {
         );
       })()}
 
+      {/* STAFF ADD / EDIT MODAL */}
+      {isStaffModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto overscroll-contain"
+          onClick={() => { if (!isSavingStaff) setIsStaffModalOpen(false); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-surface-2 border border-[var(--border)] rounded-[22px] max-w-lg w-full p-6 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto overscroll-contain text-[var(--text)] animate-fade-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
+              <h3 className="font-display text-[20px] text-[var(--text)]">
+                {editingStaff
+                  ? t('Edit Staff Member', 'የሠራተኛ መለያ አሻሽል')
+                  : t('Add Staff Member', 'አዲስ ሠራተኛ ጨምር')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsStaffModalOpen(false)}
+                className="w-8 h-8 rounded-full border border-[var(--border)] flex items-center justify-center text-[var(--muted)] hover:text-[var(--text)] transition-colors cursor-pointer"
+              >
+                <i className="ph ph-x"></i>
+              </button>
+            </div>
+
+            {staffFormError && (
+              <div className="p-3 rounded-[12px] bg-red-50 border border-red-300 text-red-800 dark:bg-red-950/70 dark:border-red-500/40 dark:text-red-200 text-[12.5px] flex items-start gap-2">
+                <i className="ph ph-warning-circle text-base shrink-0 mt-0.5"></i>
+                <span>{staffFormError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveStaff} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                    {t('First Name', 'የመጀመሪያ ስም')}
+                  </label>
+                  <input
+                    type="text"
+                    value={staffForm.first_name}
+                    onChange={(e) => setStaffForm({ ...staffForm, first_name: e.target.value })}
+                    placeholder={t('e.g. Selam', 'ለምሳሌ ሰላም')}
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[13.5px] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                    {t('Last Name', 'የአባት ስም')}
+                  </label>
+                  <input
+                    type="text"
+                    value={staffForm.last_name}
+                    onChange={(e) => setStaffForm({ ...staffForm, last_name: e.target.value })}
+                    placeholder={t('e.g. Tadesse', 'ለምሳሌ ታደሰ')}
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[13.5px] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                    {t('Email')} <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={staffForm.email}
+                    onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+                    placeholder="staff@gmail.com"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[13.5px] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                    {t('Phone Number')}
+                  </label>
+                  <input
+                    type="tel"
+                    value={staffForm.phone}
+                    onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                    placeholder="+251911223344"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[13.5px] focus:border-[var(--accent)] focus:outline-none font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                    {t('Username')}
+                  </label>
+                  <input
+                    type="text"
+                    value={staffForm.username}
+                    onChange={(e) => setStaffForm({ ...staffForm, username: e.target.value })}
+                    placeholder={editingStaff ? staffForm.username : t('Auto from email if blank', 'ባዶ ከሆነ ከኢሜይል ይወሰዳል')}
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[13.5px] focus:border-[var(--accent)] focus:outline-none font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                    {t('Role')} <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={staffForm.role}
+                    disabled={Boolean(editingStaff && editingStaff.id === user.id)}
+                    onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value as 'ADMIN' | 'MANAGER' | 'CUSTOMER' })}
+                    className="w-full h-10 px-3 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[13.5px] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                  >
+                    <option value="MANAGER">{t('Manager / Staff', 'ሥራ አስኪያጅ / ሠራተኛ')}</option>
+                    <option value="ADMIN">{t('System Administrator', 'ዋና አስተዳዳሪ')}</option>
+                    {editingStaff && (
+                      <option value="CUSTOMER">{t('Customer (Demote)', 'ደንበኛ (ዝቅ አድርግ)')}</option>
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11.5px] font-bold text-[var(--muted)] uppercase tracking-wider mb-1">
+                  {t('Password')} {!editingStaff && <span className="text-red-500">*</span>}
+                </label>
+                <input
+                  type="password"
+                  required={!editingStaff}
+                  minLength={6}
+                  value={staffForm.password}
+                  onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                  placeholder={
+                    editingStaff
+                      ? t('Leave blank to keep current password', 'የአሁኑን የይለፍ ቃል ለመተው ባዶ ይተዉት')
+                      : t('Minimum 6 characters', 'ቢያንስ 6 ፊደላት')
+                  }
+                  className="w-full h-10 px-3.5 rounded-[12px] bg-surface border border-[var(--border)] text-[var(--text)] text-[13.5px] focus:border-[var(--accent)] focus:outline-none"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 cursor-pointer text-[13.5px] font-medium text-[var(--text)] pt-1">
+                <input
+                  type="checkbox"
+                  disabled={Boolean(editingStaff && editingStaff.id === user.id)}
+                  checked={staffForm.is_active}
+                  onChange={(e) => setStaffForm({ ...staffForm, is_active: e.target.checked })}
+                  className="w-4 h-4 rounded text-[var(--accent)] focus:ring-0 cursor-pointer disabled:opacity-60"
+                />
+                <span>{t('Account Active (can sign in)', 'መለያው ንቁ ነው (መግባት ይችላል)')}</span>
+              </label>
+
+              <div className="flex gap-3 pt-3 border-t border-[var(--border)]">
+                <button
+                  type="button"
+                  onClick={() => setIsStaffModalOpen(false)}
+                  className="flex-1 h-11 rounded-[12px] border border-[var(--border)] text-[var(--muted)] font-semibold text-[14px] hover:text-[var(--text)] transition-colors cursor-pointer"
+                >
+                  {t('Cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingStaff}
+                  className="flex-1 h-11 rounded-[12px] bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-[14px] flex items-center justify-center gap-2 hover:brightness-110 transition-all disabled:opacity-50 cursor-pointer shadow-sm"
+                >
+                  {isSavingStaff ? (
+                    <>
+                      <i className="ph ph-spinner animate-spin"></i>
+                      <span>{t('Saving...')}</span>
+                    </>
+                  ) : (
+                    <span>{editingStaff ? t('Save Changes') : t('Create Staff Account', 'መለያ ፍጠር')}</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* STAFF DELETE CONFIRM MODAL */}
+      {deleteConfirmStaff && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain"
+          onClick={() => { if (!isDeletingStaff) setDeleteConfirmStaff(null); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-surface-2 border border-red-300 dark:border-red-900/60 rounded-[22px] max-w-sm w-full p-6 shadow-2xl space-y-4 text-center text-[var(--text)] animate-fade-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-950/70 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto text-2xl">
+              <i className="ph ph-warning-octagon"></i>
+            </div>
+            <div>
+              <h3 className="font-display text-[20px] font-bold text-[var(--text)] mb-1">
+                {t('Delete Staff Account', 'የሠራተኛ መለያ ሰርዝ')}
+              </h3>
+              <p className="text-[13.5px] text-[var(--muted)]">
+                {t(
+                  'Are you sure you want to permanently delete this account? Consider deactivating instead to preserve login history.',
+                  'ይህን መለያ በቋሚነት መሰረዝ ይፈልጋሉ? ከመሰረዝ ይልቅ ማገድን መምረጥ ይችላሉ።'
+                )}
+              </p>
+              <p className="font-bold text-[15px] text-[var(--accent)] mt-2">
+                {deleteConfirmStaff.email || deleteConfirmStaff.username}
+              </p>
+            </div>
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingStaff}
+                onClick={() => setDeleteConfirmStaff(null)}
+                className="flex-1 h-10 rounded-[12px] border border-[var(--border)] text-[var(--muted)] font-semibold text-[13.5px] hover:text-[var(--text)] cursor-pointer"
+              >
+                {t('Cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingStaff}
+                onClick={handleConfirmDeleteStaff}
+                className="flex-1 h-10 rounded-[12px] bg-red-600 hover:bg-red-700 text-white font-bold text-[13.5px] flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                {isDeletingStaff ? <i className="ph ph-spinner animate-spin"></i> : <i className="ph ph-trash"></i>}
+                <span>{t('Delete', 'ሰርዝ')}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MOBILE STICKY BOTTOM NAVIGATION BAR */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-surface-2/95 backdrop-blur-md border-t border-[var(--border)] px-1 py-1.5 flex items-center justify-around shadow-2xl safe-area-inset-bottom">
         <button
@@ -5867,7 +8472,7 @@ export default function ManagerDashboard() {
           type="button"
           onClick={() => setIsMobileMoreOpen(true)}
           className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl text-[10px] sm:text-[11px] font-semibold transition-all cursor-pointer ${
-            activeTab === 'reports' || activeTab === 'cafe' || isMobileMoreOpen
+            activeTab === 'customers' || activeTab === 'reports' || activeTab === 'cafe' || activeTab === 'staff' || isMobileMoreOpen
               ? 'text-[var(--accent)] bg-[var(--accent-soft)] font-bold'
               : 'text-[var(--muted)] hover:text-[var(--text)]'
           }`}
@@ -5905,6 +8510,17 @@ export default function ManagerDashboard() {
             <div className="space-y-2">
               <button
                 type="button"
+                onClick={() => { setActiveTab('customers'); setIsMobileMoreOpen(false); }}
+                className={`w-full flex items-center gap-3 p-3 rounded-[14px] text-[15px] font-medium transition-colors cursor-pointer ${
+                  activeTab === 'customers' ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold' : 'bg-surface border border-[var(--border)] text-[var(--text)]'
+                }`}
+              >
+                <i className="ph ph-users text-xl text-[var(--accent)]"></i>
+                <span>{t('Customers', 'ደንበኞች')}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => { setActiveTab('reports'); setIsMobileMoreOpen(false); }}
                 className={`w-full flex items-center gap-3 p-3 rounded-[14px] text-[15px] font-medium transition-colors cursor-pointer ${
                   activeTab === 'reports' ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold' : 'bg-surface border border-[var(--border)] text-[var(--text)]'
@@ -5924,6 +8540,19 @@ export default function ManagerDashboard() {
                 <i className="ph ph-buildings text-xl text-[var(--accent)]"></i>
                 <span>{t('Cafe & Branches')}</span>
               </button>
+
+              {user.role === 'ADMIN' && (
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('staff'); setIsMobileMoreOpen(false); }}
+                  className={`w-full flex items-center gap-3 p-3 rounded-[14px] text-[15px] font-medium transition-colors cursor-pointer ${
+                    activeTab === 'staff' ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold' : 'bg-surface border border-[var(--border)] text-[var(--text)]'
+                  }`}
+                >
+                  <i className="ph ph-users-three text-xl text-[var(--accent)]"></i>
+                  <span>{t('Staff & Roles', 'ሠራተኞች እና ሚናዎች')}</span>
+                </button>
+              )}
             </div>
 
             {/* Preferences (Language & Theme) & Store Link */}
