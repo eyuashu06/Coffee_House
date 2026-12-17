@@ -8,10 +8,17 @@ from .views import (
     LogoutView,
     CookieTokenRefreshView,
     UserProfileView,
+    AccountDeleteView,
     AddressViewSet,
     PasswordResetRequestView,
     PasswordResetConfirmView,
     NotificationViewSet,
+    StaffManagementViewSet,
+    VapidPublicKeyView,
+    PushSubscribeView,
+    PushUnsubscribeView,
+    CustomerDirectoryView,
+    CustomerOrderHistoryView,
     PhoneLoginView,
     PhoneOTPSendView,
     PhoneOTPVerifyView,
@@ -25,6 +32,7 @@ class OptionalSlashRouter(DefaultRouter):
 router = OptionalSlashRouter()
 router.register(r'addresses', AddressViewSet, basename='address')
 router.register(r'auth/notifications', NotificationViewSet, basename='notification')
+router.register(r'staff', StaffManagementViewSet, basename='staff')
 
 urlpatterns = [
     path('auth/phone-otp/send/', PhoneOTPSendView.as_view(), name='auth-phone-otp-send'),
@@ -47,9 +55,16 @@ urlpatterns = [
     path('auth/refresh', CookieTokenRefreshView.as_view(), name='auth-refresh-noslash'),
     path('auth/me/', UserProfileView.as_view(), name='auth-me'),
     path('auth/me', UserProfileView.as_view(), name='auth-me-noslash'),
+    path('auth/delete-account/', AccountDeleteView.as_view(), name='auth-delete-account'),
+    path('auth/delete-account', AccountDeleteView.as_view(), name='auth-delete-account-noslash'),
     path('auth/password-reset/', PasswordResetRequestView.as_view(), name='auth-password-reset'),
     path('auth/password-reset', PasswordResetRequestView.as_view(), name='auth-password-reset-noslash'),
     path('auth/password-reset/confirm/', PasswordResetConfirmView.as_view(), name='auth-password-reset-confirm'),
     path('auth/password-reset/confirm', PasswordResetConfirmView.as_view(), name='auth-password-reset-confirm-noslash'),
+    path('push/vapid-public-key/', VapidPublicKeyView.as_view(), name='push-vapid-public-key'),
+    path('push/subscribe/', PushSubscribeView.as_view(), name='push-subscribe'),
+    path('push/unsubscribe/', PushUnsubscribeView.as_view(), name='push-unsubscribe'),
+    path('customers/', CustomerDirectoryView.as_view(), name='customer-directory'),
+    path('customers/<int:pk>/orders/', CustomerOrderHistoryView.as_view(), name='customer-order-history'),
     path('', include(router.urls)),
 ]

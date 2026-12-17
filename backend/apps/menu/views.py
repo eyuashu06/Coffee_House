@@ -6,7 +6,10 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db import models
+from django.db.models import Sum, Q
+from django.db.models.functions import Coalesce
 from django.core.cache import cache
+from apps.orders.workflow import PAID_STATUSES
 from .models import Category, MenuItem, CafeSettings, CafeLocation, PromotionalEvent
 from .serializers import (
     CategorySerializer,
@@ -55,7 +58,12 @@ class CategoryViewSet(viewsets.ModelViewSet):
     serializer_class = CategorySerializer
 
     def get_queryset(self):
-        qs = Category.objects.filter(is_active=True).order_by('display_order', 'name')
+        user = getattr(self.request, 'user', None)
+        is_mgr = bool(user and user.is_authenticated and user.is_manager_or_admin())
+        if is_mgr and (self.request.query_params.get('all') == 'true' or self.action != 'list'):
+            qs = Category.objects.all().order_by('display_order', 'name')
+        else:
+            qs = Category.objects.filter(is_active=True).order_by('display_order', 'name')
         if cache.get(CATALOG_PRIMARY_PIN_KEY):
             qs = qs.using('default')
         return qs
@@ -66,6 +74,8 @@ class CategoryViewSet(viewsets.ModelViewSet):
         return [permissions.AllowAny()]
 
     def list(self, request, *args, **kwargs):
+        if request.query_params.get('all') == 'true':
+            return super().list(request, *args, **kwargs)
         version = _get_catalog_cache_version()
         qs_digest = _canonical_query_digest(request, ('page', 'page_size'))
         cache_key = f"categories_list_v{version}_{qs_digest}"
@@ -108,6 +118,18 @@ class CategoryViewSet(viewsets.ModelViewSet):
             request=self.request,
         )
 
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if instance.items.exists():
+            return Response(
+                {
+                    'error': 'Cannot delete a category that still has menu items. '
+                             'Reassign or delete its items first, or deactivate the category instead.'
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().destroy(request, *args, **kwargs)
+
     def perform_destroy(self, instance):
         cat_id = instance.pk
         cat_name = instance.name
@@ -142,18 +164,36 @@ class MenuItemViewSet(viewsets.ModelViewSet):
         qs = (
             MenuItem.objects.select_related('category')
             .prefetch_related('variants', 'add_ons')
+            .annotate(
+                popularity_count=Coalesce(
+                    Sum(
+                        'orderitem__quantity',
+                        filter=Q(orderitem__order__status__in=list(PAID_STATUSES)),
+                    ),
+                    0,
+                )
+            )
         )
         if cache.get(CATALOG_PRIMARY_PIN_KEY):
             qs = qs.using('default')
         category = self.request.query_params.get('category')
         search = (self.request.query_params.get('search') or '').strip()[:100]
         available = self.request.query_params.get('available')
+        ordering = (self.request.query_params.get('ordering') or '').strip()
         if category and category != 'all':
             qs = qs.filter(category__slug=category)
         if search:
             qs = qs.filter(models.Q(name__icontains=search) | models.Q(description__icontains=search))
         if available == 'true':
             qs = qs.filter(is_available=True)
+        if ordering in ('price_asc', 'base_price_etb'):
+            return qs.order_by('base_price_etb', 'name')
+        if ordering in ('price_desc', '-base_price_etb'):
+            return qs.order_by('-base_price_etb', 'name')
+        if ordering == 'popular':
+            return qs.order_by('-is_popular', '-popularity_count', '-is_signature', 'name')
+        if ordering == 'newest':
+            return qs.order_by('-is_new', '-created_at', '-id')
         return qs.order_by('category__display_order', 'name')
 
     def get_permissions(self):
@@ -164,7 +204,7 @@ class MenuItemViewSet(viewsets.ModelViewSet):
     def list(self, request, *args, **kwargs):
         version = _get_catalog_cache_version()
         qs_digest = _canonical_query_digest(
-            request, ('category', 'search', 'available', 'page', 'page_size')
+            request, ('category', 'search', 'available', 'ordering', 'page', 'page_size')
         )
         cache_key = f"menu_items_list_v{version}_{qs_digest}"
         cached_data = cache.get(cache_key)
@@ -210,6 +250,18 @@ class MenuItemViewSet(viewsets.ModelViewSet):
             },
             request=self.request,
         )
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if instance.items.exists():
+            return Response(
+                {
+                    'error': 'Cannot delete a category that still has menu items. '
+                             'Reassign or delete its items first, or deactivate the category instead.'
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().destroy(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
         item_id = instance.pk

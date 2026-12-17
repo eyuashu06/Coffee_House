@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
@@ -81,11 +82,48 @@ class RestaurantSettings(models.Model):
         default=True,
         help_text='Automatically open and close according to business hours schedule'
     )
+    manual_override_until = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text='When a manual open/close override expires and scheduled hours automatically resume'
+    )
     opening_hours = models.CharField(
         max_length=200,
         default=DEFAULT_OPENING_HOURS
     )
     default_prep_minutes = models.PositiveIntegerField(default=20)
+    tax_rate_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text='Optional VAT/tax percentage applied to discounted item subtotal (e.g. 15.00 for 15%).',
+    )
+    allow_cash_on_delivery = models.BooleanField(
+        default=True,
+        help_text='Allow customers to pay via Cash on Delivery / Pay at Cafe (SRS FR-P9).',
+    )
+    min_order_etb = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text='Global minimum item subtotal in ETB required to place an order (0 disables minimum).',
+    )
+    max_items_per_order = models.PositiveIntegerField(
+        default=50,
+        help_text='Global maximum total item quantity allowed per order.',
+    )
+    busy_mode = models.BooleanField(
+        default=False,
+        help_text='Enable busy mode to add extra prep time or temporarily pause new orders.',
+    )
+    busy_extra_prep_minutes = models.PositiveIntegerField(
+        default=15,
+        help_text='Extra preparation minutes added to orders when busy mode is enabled.',
+    )
+    busy_pause_orders = models.BooleanField(
+        default=False,
+        help_text='When busy mode is active, temporarily pause new incoming orders.',
+    )
     contact_phone = models.CharField(max_length=20, default='+251911234567', validators=[validate_ethiopian_phone])
     contact_email = models.EmailField(default='hello@artisanalcoffee.com')
     address = models.CharField(max_length=255, default='Bole Medhanialem, Addis Ababa, Ethiopia')
@@ -102,6 +140,47 @@ class RestaurantSettings(models.Model):
         settings_obj, _ = cls.objects.get_or_create(pk=1)
         return settings_obj
 
+    @staticmethod
+    def _eat_timezone():
+        import datetime
+        import zoneinfo
+
+        try:
+            return zoneinfo.ZoneInfo('Africa/Addis_Ababa')
+        except Exception:
+            return datetime.timezone(datetime.timedelta(hours=3))
+
+    @classmethod
+    def _hours_for_weekday(cls, weekday):
+        import datetime
+
+        if weekday in (4, 5):  # Friday, Saturday: 07:00 to 22:00 (closes at 4:00 night)
+            return datetime.time(7, 0), datetime.time(22, 0)
+        if weekday == 6:  # Sunday: 08:00 to 21:00 (closes at 3:00 night)
+            return datetime.time(8, 0), datetime.time(21, 0)
+        # Monday - Thursday: 07:00 to 21:00 (closes at 3:00 night)
+        return datetime.time(7, 0), datetime.time(21, 0)
+
+    def next_opening_datetime(self, dt=None):
+        """Return the next scheduled opening datetime in EAT strictly after dt."""
+        import datetime
+
+        eat_tz = self._eat_timezone()
+        if dt is None:
+            dt = datetime.datetime.now(eat_tz)
+        elif timezone.is_aware(dt):
+            dt = dt.astimezone(eat_tz)
+        else:
+            dt = dt.replace(tzinfo=eat_tz)
+
+        today_open, _ = self._hours_for_weekday(dt.weekday())
+        candidate = datetime.datetime.combine(dt.date(), today_open, tzinfo=eat_tz)
+        if dt < candidate:
+            return candidate
+        tomorrow = dt.date() + datetime.timedelta(days=1)
+        tomorrow_open, _ = self._hours_for_weekday(tomorrow.weekday())
+        return datetime.datetime.combine(tomorrow, tomorrow_open, tzinfo=eat_tz)
+
     def is_store_within_operating_hours(self, dt=None):
         """
         Check if the current or given datetime falls within store operating hours.
@@ -112,14 +191,8 @@ class RestaurantSettings(models.Model):
           (Fri-Sat opens 7:00 AM EAT / 1:00 morning)
         """
         import datetime
-        from django.utils import timezone
-        import zoneinfo
 
-        try:
-            eat_tz = zoneinfo.ZoneInfo('Africa/Addis_Ababa')
-        except Exception:
-            eat_tz = datetime.timezone(datetime.timedelta(hours=3))
-
+        eat_tz = self._eat_timezone()
         if dt is None:
             dt = datetime.datetime.now(eat_tz)
         elif timezone.is_aware(dt):
@@ -127,20 +200,24 @@ class RestaurantSettings(models.Model):
         else:
             dt = dt.replace(tzinfo=eat_tz)
 
-        weekday = dt.weekday()  # 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
+        open_time, close_time = self._hours_for_weekday(dt.weekday())
         current_time = dt.time()
-
-        if weekday in (4, 5):  # Friday, Saturday: 07:00 to 22:00 (closes at 4:00 night)
-            open_time = datetime.time(7, 0)
-            close_time = datetime.time(22, 0)
-        elif weekday == 6:  # Sunday: 08:00 to 21:00 (closes at 3:00 night)
-            open_time = datetime.time(8, 0)
-            close_time = datetime.time(21, 0)
-        else:  # Monday - Thursday: 07:00 to 21:00 (closes at 3:00 night)
-            open_time = datetime.time(7, 0)
-            close_time = datetime.time(21, 0)
-
+        if HolidayClosure.objects.filter(date=dt.date(), is_closed=True).exists():
+            return False
         return open_time <= current_time < close_time
+
+    def active_holiday_closure(self, dt=None):
+        """Return today's active HolidayClosure record in EAT if closed for a holiday."""
+        import datetime
+
+        eat_tz = self._eat_timezone()
+        if dt is None:
+            dt = datetime.datetime.now(eat_tz)
+        elif timezone.is_aware(dt):
+            dt = dt.astimezone(eat_tz)
+        else:
+            dt = dt.replace(tzinfo=eat_tz)
+        return HolidayClosure.objects.filter(date=dt.date(), is_closed=True).first()
 
     @property
     def effective_opening_hours(self):
@@ -159,7 +236,21 @@ class RestaurantSettings(models.Model):
         Returns true if the venue is currently open, accounting for manual toggle
         and, when auto_schedule is enabled, the operating hours schedule.
         """
+        # Any temporary manual override (opening after hours or closing mid-day)
+        # expires automatically at the next scheduled opening window so the store
+        # never gets stuck open all night or closed all week.
+        if self.manual_override_until is not None and timezone.now() >= self.manual_override_until:
+            self.is_open = True
+            self.auto_schedule = True
+            self.manual_override_until = None
+            if self.pk:
+                self.save(update_fields=['is_open', 'auto_schedule', 'manual_override_until'])
+
         if not self.is_open:
+            return False
+        if self.busy_mode and self.busy_pause_orders:
+            return False
+        if self.active_holiday_closure() is not None:
             return False
         # When running in automated test suite, do not block order creation tests due to clock
         if getattr(settings, 'TESTING', False):
@@ -170,6 +261,21 @@ class RestaurantSettings(models.Model):
 
     def __str__(self):
         return f"Restaurant Settings ({'Open' if self.is_currently_open else 'Closed'})"
+
+class HolidayClosure(models.Model):
+    """Custom holiday or one-off closed days in EAT (SRS §14)."""
+
+    date = models.DateField(unique=True)
+    reason = models.CharField(max_length=200, default='Holiday Closure')
+    is_closed = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['date']
+
+    def __str__(self):
+        return f"{self.date} - {self.reason} ({'Closed' if self.is_closed else 'Open'})"
+
 
 class DeliveryZone(models.Model):
     name = models.CharField(max_length=100, help_text='e.g., Bole, Kazanchis, Kirkos, Old Airport')
@@ -220,11 +326,24 @@ class Order(models.Model):
     subtotal_etb = models.DecimalField(max_digits=10, decimal_places=2)
     discount_etb = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     promo_title = models.CharField(max_length=150, blank=True)
+    tax_rate_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
+    tax_etb = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
     delivery_fee_etb = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     total_amount_etb = models.DecimalField(max_digits=10, decimal_places=2)
 
     # Lifecycle & Progress
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='PENDING_PAYMENT', db_index=True)
+    scheduled_for = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text='Optional future scheduled pickup/delivery datetime (SRS FR-C6)',
+    )
+    loyalty_points_used = models.PositiveIntegerField(default=0)
+    loyalty_points_earned = models.PositiveIntegerField(default=0)
+    loyalty_awarded = models.BooleanField(default=False)
+    rating = models.PositiveSmallIntegerField(null=True, blank=True)
+    feedback = models.TextField(blank=True)
+    rated_at = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)
     estimated_prep_minutes = models.PositiveIntegerField(
         default=20,
@@ -315,6 +434,43 @@ def create_order_status_notification(sender, instance, created, **kwargs):
             message=f"{instance.get_status_display()}",
             link='/account?tab=orders'
         )
+        try:
+            from apps.accounts.services import send_web_push_for_user
+            send_web_push_for_user(
+                instance.order.customer,
+                title=f"Order #{instance.order.order_number}",
+                body=f"Status: {instance.get_status_display()}",
+                url='/account?tab=orders',
+            )
+        except Exception:
+            pass
+
+    # Award loyalty points once a paid order completes (idempotent, Decimal-safe).
+    if instance.status == 'COMPLETED' and instance.order.customer_id and not instance.order.loyalty_awarded:
+        from decimal import Decimal
+        from django.db import transaction
+        try:
+            with transaction.atomic():
+                locked_order = Order.objects.select_for_update().get(pk=instance.order_id)
+                if not locked_order.loyalty_awarded and locked_order.payments.filter(status='SUCCESS').exists():
+                    earned = int(Decimal(str(locked_order.total_amount_etb or '0')) // Decimal('50'))
+                    locked_order.loyalty_awarded = True
+                    locked_order.loyalty_points_earned = earned
+                    locked_order.save(update_fields=['loyalty_awarded', 'loyalty_points_earned'])
+                    if earned > 0 and locked_order.customer_id:
+                        locked_user = User.objects.select_for_update().get(pk=locked_order.customer_id)
+                        locked_user.loyalty_points = int(locked_user.loyalty_points or 0) + earned
+                        locked_user.save(update_fields=['loyalty_points'])
+        except Exception:
+            pass
+
+    # Best-effort SMS update for customer milestones (FR-N4).
+    if instance.status in ('PLACED', 'ACCEPTED', 'READY', 'OUT_FOR_DELIVERY', 'COMPLETED', 'REJECTED'):
+        try:
+            from apps.accounts.services import send_order_status_sms
+            send_order_status_sms(instance.order, instance.status)
+        except Exception:
+            pass
 
     # Short concise notification for managers/admins
     if instance.status in ['PENDING_PAYMENT', 'PLACED']:
@@ -335,3 +491,15 @@ def create_order_status_notification(sender, instance, created, **kwargs):
             )
             for manager in managers
         ])
+        if instance.status == 'PLACED':
+            try:
+                from apps.accounts.services import send_web_push_for_user
+                for manager in managers:
+                    send_web_push_for_user(
+                        manager,
+                        title=notif_title,
+                        body=notif_message,
+                        url=f'/manager?order={instance.order.order_number}',
+                    )
+            except Exception:
+                pass

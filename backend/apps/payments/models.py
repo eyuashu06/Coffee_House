@@ -41,6 +41,7 @@ class Payment(models.Model):
         ('SUCCESS', 'Payment Successful'),
         ('FAILED', 'Payment Failed'),
         ('ABANDONED', 'Payment Abandoned / Cancelled'),
+        ('REFUNDED', 'Refunded'),
     )
 
     METHOD_CHOICES = (
@@ -94,6 +95,15 @@ class Payment(models.Model):
     )
     approved_at = models.DateTimeField(null=True, blank=True)
     approval_notes = models.TextField(blank=True)
+    refund_reason = models.TextField(blank=True)
+    refunded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='refunded_payments',
+    )
+    refunded_at = models.DateTimeField(null=True, blank=True)
     #: When the gateway last confirmed this transaction's outcome. Lets support
     #: tell "never checked" apart from "checked and still pending".
     verified_at = models.DateTimeField(null=True, blank=True)
@@ -239,10 +249,21 @@ class Payment(models.Model):
         self.verified_at = timezone.now()
         self.save(update_fields=['gateway_status', 'raw_response', 'verified_at', 'updated_at'])
 
+    def mark_as_refunded(self, actor=None, reason=''):
+        """Record a manager-reviewed refund for a previously settled payment (SRS FR-P8)."""
+        self.status = 'REFUNDED'
+        self.refund_reason = (reason or 'Refunded by manager').strip()[:1000]
+        self.refunded_by = actor
+        self.refunded_at = timezone.now()
+        self.gateway_status = 'refunded'
+        self.save(update_fields=[
+            'status', 'refund_reason', 'refunded_by', 'refunded_at', 'gateway_status', 'updated_at',
+        ])
+
     @property
     def is_settled(self):
         """True once the gateway has given this payment a final answer."""
-        return self.status in ('SUCCESS', 'FAILED', 'ABANDONED')
+        return self.status in ('SUCCESS', 'FAILED', 'ABANDONED', 'REFUNDED')
 
     def __str__(self):
         return f"Payment {self.tx_ref} - {self.get_status_display()} ({self.amount_etb} ETB)"

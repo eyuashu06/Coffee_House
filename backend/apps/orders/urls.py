@@ -4,6 +4,7 @@ from .views import (
     OrderViewSet,
     DeliveryZoneViewSet,
     RestaurantSettingsView,
+    HolidayClosureViewSet,
 )
 
 class OptionalSlashRouter(DefaultRouter):
@@ -14,6 +15,7 @@ class OptionalSlashRouter(DefaultRouter):
 router = OptionalSlashRouter()
 router.register(r'orders', OrderViewSet, basename='order')
 router.register(r'delivery-zones', DeliveryZoneViewSet, basename='delivery-zone')
+router.register(r'holidays', HolidayClosureViewSet, basename='holiday')
 
 urlpatterns = [
     path('restaurant-settings/', RestaurantSettingsView.as_view(), name='restaurant-settings'),

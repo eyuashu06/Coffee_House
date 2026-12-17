@@ -26,6 +26,7 @@ class PaymentAccountSerializer(serializers.ModelSerializer):
 class PaymentSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(source='order.order_number', read_only=True)
     approved_by_username = serializers.CharField(source='approved_by.username', read_only=True)
+    refunded_by_username = serializers.CharField(source='refunded_by.username', read_only=True)
 
     receipt_url = serializers.CharField(read_only=True)
 
@@ -53,6 +54,10 @@ class PaymentSerializer(serializers.ModelSerializer):
             'approved_by_username',
             'approved_at',
             'approval_notes',
+            'refund_reason',
+            'refunded_by',
+            'refunded_by_username',
+            'refunded_at',
             'verified_at',
             'gateway_status',
             'created_at',
@@ -66,6 +71,8 @@ class PaymentSerializer(serializers.ModelSerializer):
             'checkout_url',
             'approved_by',
             'approved_at',
+            'refunded_by',
+            'refunded_at',
             'verified_at',
             'gateway_status',
             'created_at',

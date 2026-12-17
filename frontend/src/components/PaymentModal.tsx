@@ -109,6 +109,7 @@ export default function PaymentModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [accounts, setAccounts] = useState<PaymentAccount[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
+  const [allowCashOnDelivery, setAllowCashOnDelivery] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
   const lastRedirectTxRef = useRef<string | null>(null);
@@ -209,13 +210,18 @@ export default function PaymentModal({
           .catch(() => {});
       }
 
-      // Load active payment accounts managed by admin/manager dynamically
+      // Load active payment accounts and venue cash setting dynamically
       setAccountsLoaded(false);
-      apiFetch('/api/v1/payments/accounts/', { cache: 'no-store' })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (!data) return;
-          const list: PaymentAccount[] = Array.isArray(data) ? data : data.results || [];
+      Promise.all([
+        apiFetch('/api/v1/payments/accounts/', { cache: 'no-store' }).then((res) => (res.ok ? res.json() : null)),
+        apiFetch('/api/v1/restaurant-settings/', { cache: 'no-store' }).then((res) => (res.ok ? res.json() : null)),
+      ])
+        .then(([accountsData, venueData]) => {
+          if (venueData && typeof venueData.allow_cash_on_delivery === 'boolean') {
+            setAllowCashOnDelivery(venueData.allow_cash_on_delivery);
+          }
+          if (!accountsData) return;
+          const list: PaymentAccount[] = Array.isArray(accountsData) ? accountsData : accountsData.results || [];
           setAccounts(list);
         })
         .catch(() => {})
@@ -289,11 +295,24 @@ export default function PaymentModal({
         category: 'digital',
       };
     });
-    return [...digitalOptions, ...FIXED_PAYMENT_METHODS];
-  }, [activeAccounts]);
+    const fixedOptions = allowCashOnDelivery
+      ? FIXED_PAYMENT_METHODS
+      : FIXED_PAYMENT_METHODS.filter((m) => m.id !== 'cash');
+    return [...digitalOptions, ...fixedOptions];
+  }, [activeAccounts, allowCashOnDelivery]);
 
   useEffect(() => {
     if (!isOpen || !accountsLoaded) return;
+    if (paymentMethod === 'cash' && !allowCashOnDelivery) {
+      if (activeAccounts.length > 0) {
+        setPaymentMethod(activeAccounts[0].method as PaymentMethodId);
+        setSelectedAccountId(activeAccounts[0].id);
+      } else {
+        setPaymentMethod('card');
+        setSelectedAccountId(null);
+      }
+      return;
+    }
     if (paymentMethod === 'cash' || paymentMethod === 'card') {
       if (selectedAccountId !== null) setSelectedAccountId(null);
       return;
@@ -309,10 +328,10 @@ export default function PaymentModal({
       setPaymentMethod(activeAccounts[0].method as PaymentMethodId);
       setSelectedAccountId(activeAccounts[0].id);
     } else {
-      setPaymentMethod('cash');
+      setPaymentMethod(allowCashOnDelivery ? 'cash' : 'card');
       setSelectedAccountId(null);
     }
-  }, [isOpen, accountsLoaded, activeAccounts, paymentMethod, selectedAccountId]);
+  }, [isOpen, accountsLoaded, activeAccounts, paymentMethod, selectedAccountId, allowCashOnDelivery]);
 
   useBodyScrollLock(isOpen);
 

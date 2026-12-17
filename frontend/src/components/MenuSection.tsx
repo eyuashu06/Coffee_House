@@ -16,6 +16,15 @@ export interface CoffeeItemData {
   rating: number;
   image_url: string;
   is_signature: boolean;
+  is_popular?: boolean;
+  is_new?: boolean;
+  popularity_count?: number;
+  is_daily_special?: boolean;
+  is_available_now?: boolean;
+  available_from?: string | null;
+  available_until?: string | null;
+  dietary_tags?: string[];
+  allergens?: string[];
 }
 
 interface MenuSectionProps {
@@ -40,6 +49,7 @@ export default function MenuSection({ coffees, onAddToCart }: MenuSectionProps) 
   const { t, tItem, tItemDescription, language } = useLanguage();
   const [activeCategory, setActiveCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'featured' | 'popular' | 'price_asc' | 'price_desc' | 'newest'>('featured');
   const [selectedOptions, setSelectedOptions] = useState<{ [key: number]: { temp: string; milk: string } }>({});
 
   const handleTempChange = (id: number, temp: string) => {
@@ -60,17 +70,33 @@ export default function MenuSection({ coffees, onAddToCart }: MenuSectionProps) 
   const availableCategorySlugs = new Set(coffees.map(c => c.category_slug));
   const visibleCategories = CATEGORIES.filter(c => c.slug === 'all' || availableCategorySlugs.has(c.slug));
 
-  const filteredItems = coffees.filter(item => {
-    const matchesCategory = activeCategory === 'all' || item.category_slug === activeCategory;
-    const query = searchQuery.toLowerCase().trim();
-    const matchesSearch = !query || 
-      item.name.toLowerCase().includes(query) ||
-      item.description.toLowerCase().includes(query) ||
-      item.category_slug.toLowerCase().includes(query) ||
-      (item.tasting_notes && item.tasting_notes.toLowerCase().includes(query)) ||
-      (item.origin && item.origin.toLowerCase().includes(query));
-    return matchesCategory && matchesSearch;
-  });
+  const filteredItems = coffees
+    .filter(item => {
+      const matchesCategory = activeCategory === 'all' || item.category_slug === activeCategory;
+      const query = searchQuery.toLowerCase().trim();
+      const matchesSearch = !query || 
+        item.name.toLowerCase().includes(query) ||
+        item.description.toLowerCase().includes(query) ||
+        item.category_slug.toLowerCase().includes(query) ||
+        (item.tasting_notes && item.tasting_notes.toLowerCase().includes(query)) ||
+        (item.origin && item.origin.toLowerCase().includes(query));
+      return matchesCategory && matchesSearch;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'price_asc') return Number(a.price) - Number(b.price);
+      if (sortBy === 'price_desc') return Number(b.price) - Number(a.price);
+      if (sortBy === 'popular') {
+        const sA = (a.is_popular ? 1000 : 0) + (a.popularity_count ?? 0) + (a.is_signature ? 10 : 0);
+        const sB = (b.is_popular ? 1000 : 0) + (b.popularity_count ?? 0) + (b.is_signature ? 10 : 0);
+        return sB - sA;
+      }
+      if (sortBy === 'newest') {
+        const nA = a.is_new ? 1 : 0;
+        const nB = b.is_new ? 1 : 0;
+        return nA !== nB ? nB - nA : b.id - a.id;
+      }
+      return 0;
+    });
 
   return (
     <section id="menu-section" className="py-16 px-4 sm:px-6 max-w-7xl mx-auto">
@@ -84,26 +110,40 @@ export default function MenuSection({ coffees, onAddToCart }: MenuSectionProps) 
           {t('Explore our wide selection of artisanal coffees, premium teas, mouth-watering burgers, wood-fired pizzas and more.')}
         </p>
 
-        {/* Search Input Bar */}
-        <div className="w-full max-w-md relative mt-4">
-          <div className="relative flex items-center bg-surface-2/70 backdrop-blur-md rounded-xl p-1 shadow-inner border border-white/5">
-            <span className="material-symbols-outlined text-outline ml-3 text-lg">search</span>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t('Search coffee, burgers, pizza...')}
-              className="w-full bg-transparent px-3 py-2 text-[var(--text)] placeholder:text-outline text-sm focus:outline-none"
-            />
-            {searchQuery && (
-              <button 
-                onClick={() => setSearchQuery('')}
-                className="p-1 mr-2 text-outline hover:text-[var(--text)]"
-              >
-                <span className="material-symbols-outlined text-sm">close</span>
-              </button>
-            )}
+        {/* Search Input & Sort Bar */}
+        <div className="w-full flex flex-wrap items-center gap-3 mt-4">
+          <div className="w-full max-w-md relative">
+            <div className="relative flex items-center bg-surface-2/70 backdrop-blur-md rounded-xl p-1 shadow-inner border border-white/5">
+              <span className="material-symbols-outlined text-outline ml-3 text-lg">search</span>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t('Search coffee, burgers, pizza...')}
+                className="w-full bg-transparent px-3 py-2 text-[var(--text)] placeholder:text-outline text-sm focus:outline-none"
+              />
+              {searchQuery && (
+                <button 
+                  onClick={() => setSearchQuery('')}
+                  className="p-1 mr-2 text-outline hover:text-[var(--text)]"
+                >
+                  <span className="material-symbols-outlined text-sm">close</span>
+                </button>
+              )}
+            </div>
           </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            aria-label={t('Sort')}
+            className="h-10 px-3 rounded-xl bg-surface-2/70 border border-white/10 text-xs font-semibold text-[var(--text)] focus:outline-none"
+          >
+            <option value="featured">{t('Featured')}</option>
+            <option value="popular">{t('Most Popular')}</option>
+            <option value="price_asc">{t('Price: Low to High')}</option>
+            <option value="price_desc">{t('Price: High to Low')}</option>
+            <option value="newest">{t('Newest')}</option>
+          </select>
         </div>
 
         {/* Filter Chips Bar */}
@@ -161,12 +201,29 @@ export default function MenuSection({ coffees, onAddToCart }: MenuSectionProps) 
                     </div>
                   )}
 
-                  {/* Signature Badge */}
-                  {item.is_signature && (
-                    <div className="absolute bottom-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-primary-container/80 backdrop-blur-md border border-primary/20">
-                      <span className="text-[10px] text-primary tracking-wider uppercase font-bold">{t('Signature')}</span>
-                    </div>
-                  )}
+                  {/* Signature & Special Badges */}
+                  <div className="absolute bottom-2.5 left-2.5 flex gap-1.5 items-center">
+                    {item.is_signature && (
+                      <div className="px-2.5 py-0.5 rounded-full bg-primary-container/80 backdrop-blur-md border border-primary/20">
+                        <span className="text-[10px] text-primary tracking-wider uppercase font-bold">{t('Signature')}</span>
+                      </div>
+                    )}
+                    {item.is_daily_special && (
+                      <div className="px-2.5 py-0.5 rounded-full bg-amber-500 text-black">
+                        <span className="text-[10px] tracking-wider uppercase font-bold">{t('Daily Special')}</span>
+                      </div>
+                    )}
+                    {item.is_popular && (
+                      <div className="px-2.5 py-0.5 rounded-full bg-rose-500 text-white">
+                        <span className="text-[10px] tracking-wider uppercase font-bold">{t('Popular')}</span>
+                      </div>
+                    )}
+                    {item.is_new && (
+                      <div className="px-2.5 py-0.5 rounded-full bg-cyan-500 text-black">
+                        <span className="text-[10px] tracking-wider uppercase font-bold">{t('New')}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Details */}
@@ -238,11 +295,12 @@ export default function MenuSection({ coffees, onAddToCart }: MenuSectionProps) 
                   {item.roast_level ? item.roast_level : item.category_slug.replace('-', ' ')}
                 </span>
                 <button
+                  disabled={item.is_available_now === false}
                   onClick={() => onAddToCart(item, isDrink ? currentOpt.temp : '', isDrink ? currentOpt.milk : '')}
-                  className="px-4 py-2 rounded-full bg-secondary hover:bg-tertiary-fixed text-on-secondary font-semibold text-xs transition-all shadow-md active:scale-95 flex items-center gap-1"
+                  className="px-4 py-2 rounded-full bg-secondary hover:bg-tertiary-fixed text-on-secondary font-semibold text-xs transition-all shadow-md active:scale-95 flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <span className="material-symbols-outlined text-sm">add</span>
-                  <span>{t('Add to Cart')}</span>
+                  <span>{item.is_available_now === false ? t('Unavailable') : t('Add to Cart')}</span>
                 </button>
               </div>
             </article>

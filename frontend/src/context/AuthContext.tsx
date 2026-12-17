@@ -11,6 +11,7 @@ export interface User {
   email: string;
   phone: string;
   role: 'CUSTOMER' | 'MANAGER' | 'ADMIN';
+  loyalty_points?: number;
   first_name: string;
   last_name: string;
   date_joined: string;

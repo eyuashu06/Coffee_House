@@ -12,7 +12,16 @@ export interface MenuItem {
   description: string;
   image_url: string;
   is_signature: boolean;
+  is_popular?: boolean;
+  is_new?: boolean;
+  popularity_count?: number;
   is_available?: boolean;
+  is_available_now?: boolean;
+  is_daily_special?: boolean;
+  available_from?: string | null;
+  available_until?: string | null;
+  dietary_tags?: string[];
+  allergens?: string[];
   variants?: { id: number; name: string; price_modifier_etb: string }[];
   add_ons?: { id: number; name: string; price_etb: string }[];
 }

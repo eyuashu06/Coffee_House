@@ -11,7 +11,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, DecimalField, Max, Q, Sum
+from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.utils.encoding import force_bytes, force_str
@@ -29,8 +30,11 @@ from .serializers import (
     AddressSerializer,
     PasswordResetRequestSerializer,
     PasswordResetConfirmSerializer,
+    StaffUserSerializer,
+    PushSubscriptionSerializer,
 )
-from .permissions import IsCustomer, IsOwnerOrManager
+from .permissions import IsCustomer, IsOwnerOrManager, IsAdminUser, IsManager
+from apps.core.audit import record_audit_event
 from apps.core.throttling import ScopedThrottle
 
 User = get_user_model()
@@ -446,6 +450,98 @@ class UserProfileView(APIView):
             return Response(serializer.data, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    def delete(self, request):
+        """Self-service customer account deletion and PII anonymization (SRS §12 Privacy)."""
+        if not request.user.is_authenticated:
+            return self._unauthenticated(request)
+        user = request.user
+        if user.is_manager_or_admin():
+            return Response(
+                {'error': 'Staff and admin accounts must be deactivated by an administrator.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        data = request.data if isinstance(request.data, dict) else {}
+        if user.has_usable_password():
+            password = str(data.get('password') or '')
+            if not password or not user.check_password(password):
+                return Response(
+                    {'error': 'Please enter your current password to confirm account deletion.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            confirm_text = str(data.get('confirm_text') or '').strip().upper()
+            if confirm_text != 'DELETE':
+                return Response(
+                    {'error': 'Please type DELETE to confirm account deletion.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        import uuid
+        from django.db import transaction
+        from apps.accounts.models import Notification, PasswordResetOTP, PushSubscription
+        from apps.cart.models import Cart
+        from apps.orders.models import Order
+
+        user_id = user.pk
+        user_email = user.email
+        user_phone = user.phone
+
+        with transaction.atomic():
+            locked_user = User.objects.select_for_update().get(pk=user_id)
+            Address.objects.filter(user=locked_user).delete()
+            Notification.objects.filter(user=locked_user).delete()
+            PushSubscription.objects.filter(user=locked_user).delete()
+            Cart.objects.filter(user=locked_user).delete()
+            PasswordResetOTP.objects.filter(user=locked_user).delete()
+            if user_phone:
+                PhoneOTP.objects.filter(phone=user_phone).delete()
+            if user_email:
+                SignupOTP.objects.filter(email=user_email).delete()
+            Order.objects.filter(customer=locked_user).update(customer=None)
+
+            suffix = uuid.uuid4().hex[:10]
+            locked_user.username = f'deleted_{user_id}_{suffix}'
+            locked_user.email = f'deleted_{user_id}_{suffix}@deleted.invalid'
+            locked_user.first_name = 'Deleted'
+            locked_user.last_name = 'Account'
+            locked_user.phone = ''
+            locked_user.loyalty_points = 0
+            locked_user.is_active = False
+            locked_user.set_unusable_password()
+            locked_user.save()
+
+        refresh_cookie = request.COOKIES.get('refresh_token')
+        if refresh_cookie:
+            try:
+                RefreshToken(refresh_cookie).blacklist()
+            except Exception:
+                pass
+
+        record_audit_event(
+            'account.deleted',
+            actor=None,
+            target_type='User',
+            target_id=user_id,
+            details={'self_service': True},
+            request=request,
+        )
+        res = Response(
+            {'deleted': True, 'message': 'Your account has been deleted.'},
+            status=status.HTTP_200_OK,
+        )
+        return clear_auth_cookies(res)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class AccountDeleteView(APIView):
+    """POST alias for customer self-service account deletion (SRS §12 Privacy)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        return UserProfileView().delete(request)
+
 class AddressViewSet(viewsets.ModelViewSet):
     serializer_class = AddressSerializer
     permission_classes = [IsOwnerOrManager]
@@ -585,6 +681,275 @@ class NotificationViewSet(viewsets.ModelViewSet):
         notification.is_read = True
         notification.save(update_fields=['is_read'])
         return Response({'status': 'ok'})
+
+
+class StaffManagementViewSet(viewsets.ModelViewSet):
+    """
+    Admin-only CRUD for managing staff accounts and roles (SRS FR-D10).
+
+    Emits structured audit records on every create, role/status update, and delete
+    and guards against demoting/disabling yourself or the last active admin.
+    """
+
+    serializer_class = StaffUserSerializer
+    permission_classes = [IsAdminUser]
+
+    def get_queryset(self):
+        role_filter = (self.request.query_params.get('role') or '').strip().upper()
+        search = (self.request.query_params.get('search') or '').strip()
+
+        if role_filter == 'ALL':
+            qs = User.objects.all()
+        elif role_filter in ('ADMIN', 'MANAGER', 'CUSTOMER'):
+            qs = User.objects.filter(role=role_filter)
+        else:
+            qs = User.objects.filter(
+                Q(role__in=['ADMIN', 'MANAGER']) | Q(is_staff=True) | Q(is_superuser=True)
+            )
+
+        if search:
+            qs = qs.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(phone__icontains=search)
+                | Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+            )
+        return qs.order_by('-date_joined', '-id')
+
+    @staticmethod
+    def _is_last_active_admin(instance):
+        if instance.role != 'ADMIN' or not instance.is_active:
+            return False
+        return not User.objects.filter(role='ADMIN', is_active=True).exclude(pk=instance.pk).exists()
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        staff_user = serializer.save()
+        record_audit_event(
+            'staff.created',
+            actor=request.user,
+            target_type='User',
+            target_id=staff_user.pk,
+            details={'username': staff_user.username, 'email': staff_user.email, 'role': staff_user.role},
+            request=request,
+        )
+        return Response(self.get_serializer(staff_user).data, status=status.HTTP_201_CREATED)
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        old_role = instance.role
+        old_active = instance.is_active
+
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        v = serializer.validated_data
+        new_role = v.get('role', instance.role)
+        new_active = v.get('is_active', instance.is_active)
+
+        if instance.pk == request.user.pk:
+            if new_role != 'ADMIN':
+                return Response(
+                    {'error': 'You cannot remove your own ADMIN role.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not new_active:
+                return Response(
+                    {'error': 'You cannot deactivate your own account.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        if self._is_last_active_admin(instance) and (new_role != 'ADMIN' or not new_active):
+            return Response(
+                {'error': 'At least one active ADMIN account is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        staff_user = serializer.save()
+        changed_fields = sorted(k for k in v.keys() if k != 'password')
+        if 'password' in v:
+            changed_fields.append('password')
+        record_audit_event(
+            'staff.updated',
+            actor=request.user,
+            target_type='User',
+            target_id=staff_user.pk,
+            details={
+                'changed_fields': changed_fields,
+                'old_role': old_role,
+                'new_role': staff_user.role,
+                'old_active': old_active,
+                'new_active': staff_user.is_active,
+            },
+            request=request,
+        )
+        return Response(self.get_serializer(staff_user).data, status=status.HTTP_200_OK)
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if instance.pk == request.user.pk:
+            return Response(
+                {'error': 'You cannot delete your own account.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if self._is_last_active_admin(instance):
+            return Response(
+                {'error': 'Cannot delete the last active ADMIN account.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        target_id = instance.pk
+        details = {'username': instance.username, 'email': instance.email, 'role': instance.role}
+        instance.delete()
+        record_audit_event(
+            'staff.deleted',
+            actor=request.user,
+            target_type='User',
+            target_id=target_id,
+            details=details,
+            request=request,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class VapidPublicKeyView(APIView):
+    """Return the configured Web Push VAPID public key for browser subscriptions (SRS FR-N3)."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        key = (getattr(settings, 'VAPID_PUBLIC_KEY', '') or '').strip()
+        return Response({'public_key': key, 'configured': bool(key)})
+
+
+class PushSubscribeView(APIView):
+    """Register or refresh a browser Web Push subscription for the signed-in user."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = PushSubscriptionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        v = serializer.validated_data
+        from .models import PushSubscription
+        sub, created = PushSubscription.objects.update_or_create(
+            endpoint=v['endpoint'],
+            defaults={
+                'user': request.user,
+                'p256dh': v['p256dh'],
+                'auth': v['auth'],
+                'user_agent': (v.get('user_agent') or request.META.get('HTTP_USER_AGENT', ''))[:255],
+            },
+        )
+        return Response(
+            {'id': sub.pk, 'subscribed': True, 'created': created},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class PushUnsubscribeView(APIView):
+    """Remove a browser Web Push subscription for the signed-in user."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        endpoint = (request.data.get('endpoint') or '').strip()
+        from .models import PushSubscription
+        if endpoint:
+            deleted, _ = PushSubscription.objects.filter(user=request.user, endpoint=endpoint).delete()
+        else:
+            deleted, _ = PushSubscription.objects.filter(user=request.user).delete()
+        return Response({'unsubscribed': True, 'deleted': deleted})
+
+
+class CustomerDirectoryView(APIView):
+    """
+    Manager directory of customers with order count, total paid spend, and loyalty points (SRS FR-D13).
+    """
+
+    permission_classes = [IsManager]
+
+    def get(self, request):
+        from decimal import Decimal
+        from apps.orders.workflow import PAID_STATUSES
+
+        search = (request.query_params.get('search') or '').strip()
+        paid_filter = Q(orders__status__in=list(PAID_STATUSES))
+        money_field = DecimalField(max_digits=12, decimal_places=2)
+
+        qs = User.objects.filter(role='CUSTOMER')
+        if search:
+            qs = qs.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(phone__icontains=search)
+                | Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+            )
+
+        qs = qs.annotate(
+            orders_count=Count('orders', distinct=True),
+            paid_orders_count=Count('orders', filter=paid_filter, distinct=True),
+            total_spent_etb=Coalesce(
+                Sum(Cast('orders__total_amount_etb', money_field), filter=paid_filter),
+                Decimal('0.00'),
+                output_field=money_field,
+            ),
+            last_order_at=Max('orders__created_at'),
+        ).order_by('-last_order_at', '-date_joined')[:200]
+
+        results = [
+            {
+                'id': u.id,
+                'username': u.username,
+                'email': u.email,
+                'phone': u.phone,
+                'first_name': u.first_name,
+                'last_name': u.last_name,
+                'loyalty_points': int(u.loyalty_points or 0),
+                'date_joined': u.date_joined,
+                'orders_count': u.orders_count,
+                'paid_orders_count': u.paid_orders_count,
+                'total_spent_etb': f"{Decimal(str(u.total_spent_etb or '0.00')):.2f}",
+                'last_order_at': u.last_order_at,
+            }
+            for u in qs
+        ]
+        return Response({'results': results, 'count': len(results)})
+
+
+class CustomerOrderHistoryView(APIView):
+    """Per-customer order history for the manager dashboard (SRS FR-D13)."""
+
+    permission_classes = [IsManager]
+
+    def get(self, request, pk):
+        from apps.orders.models import Order
+        from apps.orders.serializers import OrderSerializer
+        from apps.payments.models import Payment
+        from django.db.models import Prefetch
+
+        customer = User.objects.filter(pk=pk).first()
+        if not customer:
+            return Response({'error': 'Customer not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        payment_prefetch = Prefetch(
+            'payments',
+            queryset=Payment.objects.select_related('approved_by').order_by('-created_at'),
+        )
+        orders = (
+            Order.objects.filter(customer=customer)
+            .prefetch_related('items__add_ons', payment_prefetch)
+            .select_related('customer')
+            .order_by('-created_at')[:100]
+        )
+        return Response({
+            'customer': UserSerializer(customer).data,
+            'orders': OrderSerializer(orders, many=True, context={'request': request}).data,
+        })
 
 
 @method_decorator(csrf_exempt, name='dispatch')

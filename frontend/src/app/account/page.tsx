@@ -20,6 +20,7 @@ import { formatDateTimeForLanguage } from '../../utils/ethiopianTime';
 import { formatOrderType } from '../../utils/translations';
 import AssistantChat from '../../components/AssistantChat';
 import CopyCodeButton from '../../components/CopyCodeButton';
+import { isPushSupported, subscribeToWebPush, unsubscribeFromWebPush } from '../../lib/pushNotifications';
 
 interface OrderItem {
   id: number;
@@ -48,13 +49,19 @@ interface Order {
   rejection_reason?: string;
   /** How long the kitchen said this would take, shown as a countdown. */
   estimated_prep_minutes?: number | null;
+  scheduled_for?: string | null;
+  loyalty_points_used?: number;
+  loyalty_points_earned?: number;
+  rating?: number | null;
+  feedback?: string;
+  rated_at?: string | null;
   placed_at?: string | null;
   created_at: string;
   items: OrderItem[];
   latest_payment?: {
     id: number;
     tx_ref: string;
-    status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'ABANDONED';
+    status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'ABANDONED' | 'REFUNDED';
     payment_method: string;
     transaction_reference?: string;
     phone_number?: string;
@@ -62,6 +69,8 @@ interface Order {
     approved_at?: string;
     approval_notes?: string;
     failure_reason?: string;
+    refund_reason?: string;
+    refunded_at?: string | null;
     checkout_url?: string;
     created_at: string;
     verified_at?: string | null;
@@ -77,7 +86,7 @@ interface Order {
    * in both directions: a paid order whose latest attempt was abandoned read as
    * unpaid, and the receipt could be withheld from a customer who had paid.
    */
-  payment_state?: 'paid' | 'settling' | 'failed' | 'unpaid';
+  payment_state?: 'paid' | 'settling' | 'failed' | 'unpaid' | 'refunded';
 }
 
 const ACTIVE_STATUSES = ['PENDING_PAYMENT', 'PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'OUT_FOR_DELIVERY'];
@@ -98,8 +107,8 @@ const PAST_STATUSES = ['COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED'];
  * orders fetched before the field existed.
  */
 const isOrderPaid = (order: Order): boolean => {
-  if (order.payment_state) return order.payment_state === 'paid';
-  return order.latest_payment?.status === 'SUCCESS';
+  if (order.payment_state) return order.payment_state === 'paid' || order.payment_state === 'refunded';
+  return order.latest_payment?.status === 'SUCCESS' || order.latest_payment?.status === 'REFUNDED';
 };
 
 /** An attempt that was rejected or abandoned: unpaid, and worth retrying. */
@@ -275,6 +284,12 @@ export default function AccountPage() {
   const [lookupFeedback, setLookupFeedback] = useState<string | null>(null);
   const [reorderingId, setReorderingId] = useState<number | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<number | null>(null);
+  const [ratingDrafts, setRatingDrafts] = useState<Record<number, { rating: number; feedback: string }>>({});
+  const [submittingRatingId, setSubmittingRatingId] = useState<number | null>(null);
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushNotice, setPushNotice] = useState<string | null>(null);
   const ordersRef = useRef<Order[]>([]);
   ordersRef.current = orders;
   const initialFetchDone = useRef<string | null>(null);
@@ -293,6 +308,11 @@ export default function AccountPage() {
   const [lastName, setLastName] = useState(user?.last_name || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [guestPayment, setGuestPayment] = useState<any>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
@@ -601,6 +621,23 @@ export default function AccountPage() {
     window.addEventListener('pageshow', onPageShow);
     return () => window.removeEventListener('pageshow', onPageShow);
   }, [verifyPendingPayment]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const supported = isPushSupported() || 'Notification' in window;
+    setPushSupported(supported);
+    if ('Notification' in window && Notification.permission === 'granted') {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .getRegistration('/sw.js')
+          .then((reg) => reg?.pushManager?.getSubscription())
+          .then((sub) => {
+            if (sub) setPushEnabled(true);
+          })
+          .catch(() => {});
+      }
+    }
+  }, []);
 
   // Safety net: any order whose payment is still settling gets re-checked too, so a
   // customer who closed the Chapa tab still sees the confirmation when they come back.
@@ -1172,15 +1209,64 @@ export default function AccountPage() {
 
       {/* MAIN CONTENT */}
       <main className="max-w-4xl mx-auto px-3.5 sm:px-4 mt-5 sm:mt-8">
-        <div className="flex items-center justify-between gap-4 mb-4 sm:mb-6">
-          <h1 className="font-display text-[21px] sm:text-[26px] md:text-[30px] font-bold leading-tight">{t('Your Account')}</h1>
-          {isConfirmingPayment && (
-            <span className="flex items-center gap-1.5 text-[12px] text-blue-200 bg-blue-950/50 border border-blue-500/30 rounded-full px-2.5 py-1 shrink-0">
-              <i className="ph ph-spinner-gap animate-spin"></i>
-              {t('Confirming payment…')}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-display text-[21px] sm:text-[26px] md:text-[30px] font-bold leading-tight">{t('Your Account')}</h1>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-400 text-[12px] font-bold">
+              <i className="ph ph-sparkle text-[14px]"></i>
+              <span>{user.loyalty_points ?? 0} {language === 'am' ? 'ነጥብ' : 'pts'}</span>
+              <span className="opacity-75 font-normal">· 1 pt = 1 {language === 'am' ? 'ብር' : 'ETB'}</span>
             </span>
-          )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {isConfirmingPayment && (
+              <span className="flex items-center gap-1.5 text-[12px] text-blue-200 bg-blue-950/50 border border-blue-500/30 rounded-full px-2.5 py-1 shrink-0">
+                <i className="ph ph-spinner-gap animate-spin"></i>
+                {t('Confirming payment…')}
+              </span>
+            )}
+            {pushSupported && (
+              <button
+                type="button"
+                disabled={pushBusy}
+                onClick={async () => {
+                  setPushBusy(true);
+                  setPushNotice(null);
+                  try {
+                    if (pushEnabled) {
+                      await unsubscribeFromWebPush();
+                      setPushEnabled(false);
+                      setPushNotice(t('Push alerts turned off for this browser.'));
+                    } else {
+                      const res = await subscribeToWebPush();
+                      setPushEnabled(res.ok);
+                      setPushNotice(res.message);
+                    }
+                  } finally {
+                    setPushBusy(false);
+                  }
+                }}
+                className={`h-9 px-3.5 rounded-full border text-[12.5px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  pushEnabled
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                    : 'bg-surface-2 border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <i className={`ph ${pushEnabled ? 'ph-bell-ringing' : 'ph-bell'} text-[15px]`}></i>
+                <span>
+                  {pushBusy
+                    ? t('Updating...')
+                    : pushEnabled
+                      ? t('Push Alerts On')
+                      : t('Enable Push Alerts')}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
+        {pushNotice && (
+          <p className="mb-4 text-[12.5px] text-[var(--accent)] font-medium">{pushNotice}</p>
+        )}
         
         {/* TABS (Desktop Rail - hidden on mobile where bottom navigation is used) */}
         <div className="hidden md:flex gap-2 mb-6 sm:mb-8 border-b border-[var(--border)] pb-3 overflow-x-auto no-scrollbar scroll-smooth">
@@ -1308,8 +1394,19 @@ export default function AccountPage() {
                                 <i className="ph ph-clock text-[12px]"></i>
                                 {formatDateTimeForLanguage(order.created_at, language)}
                               </span>
+                              {order.scheduled_for && (
+                                <span className="ml-2 inline-flex items-center gap-1 text-[10.5px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-semibold">
+                                  <i className="ph ph-calendar-clock text-[12px]"></i>
+                                  {t('Scheduled')}: {formatDateTimeForLanguage(order.scheduled_for, language)}
+                                </span>
+                              )}
                             </div>
                             <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+                              {(order.payment_state === 'refunded' || order.latest_payment?.status === 'REFUNDED') && (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                                  {t('Refunded')}
+                                </span>
+                              )}
                               <span className={`px-2 py-0.5 rounded-md text-[10px] sm:text-[10.5px] font-bold uppercase tracking-wider ${STATUS_BADGE[order.status] || 'bg-surface text-[var(--muted)] border border-[var(--border)]'}`}>
                                 {t(STATUS_LABELS[order.status] || order.status)}
                               </span>
@@ -1626,8 +1723,18 @@ export default function AccountPage() {
                                 <i className="ph ph-clock text-[12px]"></i>
                                 {formatDateTimeForLanguage(order.created_at, language, { includeYear: true })}
                               </span>
+                              {order.scheduled_for && (
+                                <span className="ml-2 inline-flex items-center gap-1 text-[10.5px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-semibold">
+                                  {t('Scheduled')}: {formatDateTimeForLanguage(order.scheduled_for, language)}
+                                </span>
+                              )}
                             </div>
                             <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+                              {(order.payment_state === 'refunded' || order.latest_payment?.status === 'REFUNDED') && (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                                  {t('Refunded')}
+                                </span>
+                              )}
                               <span className={`px-2 py-0.5 rounded-md text-[10px] sm:text-[10.5px] font-bold uppercase tracking-wider ${STATUS_BADGE[order.status] || 'bg-surface text-[var(--muted)] border border-[var(--border)]'}`}>
                                 {t(STATUS_LABELS[order.status] || order.status)}
                               </span>
@@ -1646,7 +1753,103 @@ export default function AccountPage() {
                               <p className="text-[11.5px] text-red-700 dark:text-red-300/80">{order.rejection_reason}</p>
                             ) : null}
                             <p className="text-[13.5px] sm:text-[15px] font-bold text-[var(--text)] pt-0.5">{Number(order.total_amount_etb).toFixed(2)} {birr}</p>
+                            {order.latest_payment?.refund_reason && (
+                              <p className="text-[11.5px] text-purple-300 pt-0.5">
+                                {t('Refund Reason')}: {order.latest_payment.refund_reason}
+                              </p>
+                            )}
+                            {(order.loyalty_points_earned || 0) > 0 && (
+                              <p className="text-[11px] text-amber-400 font-medium">
+                                +{order.loyalty_points_earned} {language === 'am' ? 'የታማኝነት ነጥብ ተገኘ' : 'loyalty pts earned'}
+                              </p>
+                            )}
                           </div>
+
+                          {/* Post-completion rating & feedback */}
+                          {order.status === 'COMPLETED' && (
+                            <div className="mt-2 pt-2.5 border-t border-[var(--border)]/40">
+                              {order.rating ? (
+                                <div className="text-[12px] text-[var(--muted)] flex flex-wrap items-center gap-2">
+                                  <span className="text-amber-400 font-bold">
+                                    {'★'.repeat(order.rating)}{'☆'.repeat(5 - order.rating)}
+                                  </span>
+                                  <span>({order.rating}/5)</span>
+                                  {order.feedback && <span className="italic">“{order.feedback}”</span>}
+                                </div>
+                              ) : (() => {
+                                const draft = ratingDrafts[order.id] || { rating: 5, feedback: '' };
+                                return (
+                                  <div className="space-y-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-[11.5px] font-semibold text-[var(--muted)]">
+                                        {t('Rate your order')}:
+                                      </span>
+                                      <div className="flex items-center gap-1">
+                                        {[1, 2, 3, 4, 5].map((star) => (
+                                          <button
+                                            key={star}
+                                            type="button"
+                                            onClick={() =>
+                                              setRatingDrafts((prev) => ({
+                                                ...prev,
+                                                [order.id]: { rating: star, feedback: prev[order.id]?.feedback ?? '' },
+                                              }))
+                                            }
+                                            className={`text-base leading-none cursor-pointer ${
+                                              star <= draft.rating ? 'text-amber-400' : 'text-[var(--muted)]/40'
+                                            }`}
+                                            aria-label={`Rate ${star} stars`}
+                                          >
+                                            ★
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                    <div className="flex flex-col sm:flex-row gap-2">
+                                      <input
+                                        type="text"
+                                        value={draft.feedback}
+                                        onChange={(e) =>
+                                          setRatingDrafts((prev) => ({
+                                            ...prev,
+                                            [order.id]: { rating: draft.rating, feedback: e.target.value },
+                                          }))
+                                        }
+                                        placeholder={t('Share optional feedback about your coffee or delivery...')}
+                                        className="flex-1 h-8.5 px-3 rounded-lg bg-surface border border-[var(--border)] text-[12px] text-[var(--text)] focus:outline-none focus:border-[var(--accent)]"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={submittingRatingId === order.id}
+                                        onClick={async () => {
+                                          setSubmittingRatingId(order.id);
+                                          try {
+                                            const res = await apiFetch(`/api/v1/orders/${order.id}/rate/`, {
+                                              method: 'POST',
+                                              headers: { 'Content-Type': 'application/json' },
+                                              body: JSON.stringify({ rating: draft.rating, feedback: draft.feedback }),
+                                            });
+                                            if (res.ok) {
+                                              const updated = await res.json();
+                                              setOrders((prev) =>
+                                                prev.map((o) => (o.id === order.id ? { ...o, ...updated } : o))
+                                              );
+                                              setBanner({ type: 'success', message: t('Thank you for rating your order!') });
+                                            }
+                                          } finally {
+                                            setSubmittingRatingId(null);
+                                          }
+                                        }}
+                                        className="h-8.5 px-3.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] text-[11.5px] font-bold hover:bg-[var(--accent)] hover:text-[var(--accent-contrast)] transition-colors disabled:opacity-50"
+                                      >
+                                        {submittingRatingId === order.id ? t('Saving...') : t('Submit Rating')}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
+                            </div>
+                          )}
 
                           <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[var(--border)]/40 w-full sm:w-auto sm:self-end">
                             <button
@@ -1898,6 +2101,99 @@ export default function AccountPage() {
                 </button>
               </form>
             </div>
+
+            {user.role === 'CUSTOMER' && (
+              <div className="mt-6 bg-surface-2 border border-red-500/30 rounded-2xl p-5 sm:p-7 shadow-lg space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-display text-[17px] text-red-400 font-bold flex items-center gap-2">
+                      <i className="ph ph-warning-octagon text-lg"></i>
+                      {t('Delete Account')}
+                    </h4>
+                    <p className="text-[12.5px] text-[var(--muted)] mt-1">
+                      {t('Permanently deactivate your account and erase your saved addresses and personal details.')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDeleteAccount((prev) => !prev);
+                      setDeleteError(null);
+                    }}
+                    className="h-9 px-4 rounded-xl border border-red-500/40 text-red-400 hover:bg-red-500/10 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    {showDeleteAccount ? t('Cancel') : t('Delete My Account')}
+                  </button>
+                </div>
+
+                {showDeleteAccount && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setDeleteError(null);
+                      setIsDeletingAccount(true);
+                      try {
+                        const res = await apiFetch('/api/v1/auth/delete-account/', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            password: deletePassword,
+                            confirm_text: deleteConfirmText,
+                          }),
+                        });
+                        if (res.ok) {
+                          await logout();
+                          window.location.href = '/';
+                          return;
+                        }
+                        const err = await res.json().catch(() => ({}));
+                        setDeleteError(err.error || err.detail || t('Could not delete account.'));
+                      } finally {
+                        setIsDeletingAccount(false);
+                      }
+                    }}
+                    className="pt-3 border-t border-[var(--border)] space-y-3"
+                  >
+                    {deleteError && (
+                      <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-xs text-red-300">
+                        {deleteError}
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-[11.5px] font-bold uppercase text-[var(--muted)] mb-1">
+                        {t('Current Password (or leave blank if you signed in only by phone OTP)')}
+                      </label>
+                      <input
+                        type="password"
+                        value={deletePassword}
+                        onChange={(e) => setDeletePassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full h-10 px-3 rounded-xl bg-surface border border-[var(--border)] text-sm text-[var(--text)] focus:border-red-400 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-bold uppercase text-[var(--muted)] mb-1">
+                        {t('Type DELETE if you have no password')}
+                      </label>
+                      <input
+                        type="text"
+                        value={deleteConfirmText}
+                        onChange={(e) => setDeleteConfirmText(e.target.value)}
+                        placeholder="DELETE"
+                        className="w-full h-10 px-3 rounded-xl bg-surface border border-[var(--border)] text-sm font-mono text-[var(--text)] focus:border-red-400 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isDeletingAccount}
+                      className="h-10 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      {isDeletingAccount ? t('Deleting...') : t('Permanently Delete Account')}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
           </div>
         )}
       </main>

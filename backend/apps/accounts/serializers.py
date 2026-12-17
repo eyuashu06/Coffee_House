@@ -15,8 +15,8 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ('id', 'username', 'email', 'phone', 'role', 'first_name', 'last_name', 'date_joined')
-        read_only_fields = ('id', 'date_joined', 'role')
+        fields = ('id', 'username', 'email', 'phone', 'role', 'loyalty_points', 'first_name', 'last_name', 'date_joined')
+        read_only_fields = ('id', 'date_joined', 'role', 'loyalty_points')
 
     def validate_email(self, value):
         value = (value or '').strip()
@@ -259,3 +259,138 @@ class NotificationSerializer(serializers.ModelSerializer):
         from .models import Notification
         model = Notification
         fields = ['id', 'title', 'message', 'link', 'is_read', 'created_at']
+
+
+class StaffUserSerializer(serializers.ModelSerializer):
+    """Serializer for Admin-managed staff accounts and roles (SRS FR-D10)."""
+
+    password = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_blank=True,
+        min_length=6,
+    )
+    email = serializers.EmailField(required=False, allow_blank=False)
+    username = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    phone = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    role = serializers.ChoiceField(choices=User.ROLE_CHOICES, required=False)
+
+    class Meta:
+        model = User
+        fields = (
+            'id',
+            'username',
+            'email',
+            'phone',
+            'first_name',
+            'last_name',
+            'role',
+            'is_active',
+            'is_staff',
+            'date_joined',
+            'last_login',
+            'password',
+        )
+        read_only_fields = ('id', 'is_staff', 'date_joined', 'last_login')
+
+    def validate_email(self, value):
+        normalized = (value or '').strip().lower()
+        if not normalized:
+            raise serializers.ValidationError('Email address is required.')
+        qs = User.objects.filter(email__iexact=normalized)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError('A user with this email address already exists.')
+        return normalized
+
+    def validate_username(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            return ''
+        if len(cleaned) < 3:
+            raise serializers.ValidationError('Username must be at least 3 characters long.')
+        qs = User.objects.filter(username__iexact=cleaned)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError('That username is already taken.')
+        return cleaned
+
+    def validate_phone(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            return ''
+        norm = normalize_ethiopian_phone(cleaned)
+        validate_ethiopian_phone(norm)
+        qs = User.objects.filter(phone=norm)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError('A user with this phone number already exists.')
+        return norm
+
+    def validate(self, attrs):
+        if self.instance is None:
+            if not attrs.get('email'):
+                raise serializers.ValidationError({'email': 'Email address is required.'})
+            password = attrs.get('password') or ''
+            if len(password) < 6:
+                raise serializers.ValidationError({'password': 'Password must be at least 6 characters long.'})
+            if not attrs.get('role'):
+                attrs['role'] = 'MANAGER'
+
+            if not attrs.get('username'):
+                import re
+                base = re.sub(r'[^a-zA-Z0-9_]', '', attrs['email'].split('@')[0]) or 'staff'
+                candidate = base
+                idx = 1
+                while User.objects.filter(username__iexact=candidate).exists():
+                    candidate = f"{base}{idx}"
+                    idx += 1
+                attrs['username'] = candidate
+        else:
+            if 'username' in attrs and not attrs['username']:
+                attrs.pop('username')
+            if 'password' in attrs and not attrs['password']:
+                attrs.pop('password')
+        return attrs
+
+    def create(self, validated_data):
+        password = validated_data.pop('password')
+        role = validated_data.get('role', 'MANAGER')
+        user = User(
+            **validated_data,
+            is_staff=role in ('ADMIN', 'MANAGER'),
+        )
+        user.set_password(password)
+        user.save()
+        return user
+
+    def update(self, instance, validated_data):
+        password = validated_data.pop('password', None)
+        for attr, val in validated_data.items():
+            setattr(instance, attr, val)
+        instance.is_staff = instance.role in ('ADMIN', 'MANAGER') or instance.is_superuser
+        if password:
+            instance.set_password(password)
+        instance.save()
+        return instance
+
+
+class PushSubscriptionSerializer(serializers.Serializer):
+    endpoint = serializers.URLField(max_length=600)
+    keys = serializers.DictField(child=serializers.CharField(), required=False)
+    p256dh = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    auth = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    user_agent = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        keys = attrs.get('keys') or {}
+        p256dh = (attrs.get('p256dh') or keys.get('p256dh') or '').strip()
+        auth = (attrs.get('auth') or keys.get('auth') or '').strip()
+        if not p256dh or not auth:
+            raise serializers.ValidationError('Push subscription keys (p256dh and auth) are required.')
+        attrs['p256dh'] = p256dh
+        attrs['auth'] = auth
+        return attrs

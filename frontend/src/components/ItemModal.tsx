@@ -100,7 +100,13 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
     );
   };
 
+  const isAvailableNow = item.is_available_now !== false && item.is_available !== false;
+  const formatTimeShort = (tStr?: string | null) => (tStr ? tStr.slice(0, 5) : '');
+  const dietaryTags = item.dietary_tags || [];
+  const allergens = item.allergens || [];
+
   const handleAdd = () => {
+    if (!isAvailableNow) return;
     onAddToCart(
       item,
       quantity,
@@ -133,6 +139,18 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
             <span className="material-symbols-outlined text-lg">close</span>
           </button>
           <div className="absolute bottom-3 left-5 right-5">
+            <div className="flex flex-wrap items-center gap-1.5 mb-1">
+              {item.is_daily_special && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500 text-black">
+                  {t('Daily Special')}
+                </span>
+              )}
+              {item.available_from && item.available_until && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-black/60 text-white border border-white/15">
+                  {formatTimeShort(item.available_from)}–{formatTimeShort(item.available_until)}
+                </span>
+              )}
+            </div>
             <h3 className="font-display text-2xl font-bold text-white">{tItem(item.name)}</h3>
             <p className="text-[var(--accent)] font-semibold text-sm mt-0.5">{etb(basePrice, birr)}</p>
           </div>
@@ -140,6 +158,36 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
 
         {/* Step 1 - options */}
         <div className="px-5 py-4 space-y-5 overflow-y-auto overscroll-contain flex-1">
+          {!isAvailableNow && (
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-medium">
+              {item.available_from && item.available_until
+                ? (language === 'am'
+                    ? `ይህ ምርት የሚቀርበው ከ ${formatTimeShort(item.available_from)} እስከ ${formatTimeShort(item.available_until)} ብቻ ነው።`
+                    : `Available only between ${formatTimeShort(item.available_from)} and ${formatTimeShort(item.available_until)}.`)
+                : (language === 'am' ? 'ይህ ምርት አሁን አይገኝም።' : 'This item is currently unavailable.')}
+            </div>
+          )}
+
+          {(dietaryTags.length > 0 || allergens.length > 0) && (
+            <div className="space-y-1.5">
+              {dietaryTags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {dietaryTags.map((tag) => (
+                    <span key={tag} className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                      {t(tag)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {allergens.length > 0 && (
+                <p className="text-[11.5px] text-amber-400 font-medium">
+                  {language === 'am' ? 'አለርጂ አምጪዎች፦ ' : 'Contains allergens: '}
+                  {allergens.map((a) => t(a)).join(', ')}
+                </p>
+              )}
+            </div>
+          )}
+
           <p className="text-[11px] uppercase tracking-wider text-[var(--muted)] font-bold">
             {t('Step 1 · Choose your options')}
           </p>
@@ -325,12 +373,17 @@ export default function ItemModal({ isOpen, onClose, item, onAddToCart }: ItemMo
           </div>
           <button
             type="button"
+            disabled={!isAvailableNow}
             onClick={handleAdd}
-            className="w-full py-3 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-sm uppercase tracking-wider hover:brightness-110 active:scale-[0.99] transition-all flex items-center justify-center gap-2"
+            className="w-full py-3 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] font-bold text-sm uppercase tracking-wider hover:brightness-110 active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed"
           >
-            <span>{t('Add to Cart')} ({quantity})</span>
-            <span>•</span>
-            <span>{etb(lineTotal, birr)}</span>
+            <span>{!isAvailableNow ? (language === 'am' ? 'አሁን አይገኝም' : 'Unavailable Now') : `${t('Add to Cart')} (${quantity})`}</span>
+            {isAvailableNow && (
+              <>
+                <span>•</span>
+                <span>{etb(lineTotal, birr)}</span>
+              </>
+            )}
           </button>
           <p className="text-[10.5px] text-[var(--muted)] text-center mt-2">
             {t('Payment comes after this · you will choose Chapa or Cash on Delivery next')}

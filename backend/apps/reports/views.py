@@ -32,6 +32,7 @@ from .reporting import (
     csv_rows,
     resolve_range,
     revenue_report,
+    staff_shift_report,
 )
 from .serializers import (
     OrdersCsvExportSerializer,
@@ -138,3 +139,17 @@ class OrdersCsvExportView(ReportQueryMixin, APIView):
         writer.writeheader()
         writer.writerows(rows)
         return response
+
+
+class StaffShiftView(ReportQueryMixin, APIView):
+    """Per-staff order handling and payment activity breakdown (SRS §14)."""
+
+    permission_classes = [IsManager]
+    serializer_class = RevenueReportSerializer
+
+    def get(self, request):
+        denied = self.manager_only()
+        if denied:
+            return denied
+        params = self.report_params(request)
+        return Response(staff_shift_report(days=params['days']))

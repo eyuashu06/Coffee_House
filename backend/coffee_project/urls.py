@@ -3,11 +3,13 @@ from django.contrib import admin
 from django.urls import path, include, re_path
 from django.views.static import serve
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, SpectacularRedocView
-from apps.core.views import HealthCheckView, LiveVersionView
+from apps.core.views import AuditLogListView, HealthCheckView, LiveVersionView, SystemHealthView
 
 v1_patterns = [
     path('health/', HealthCheckView.as_view(), name='health-check'),
     path('live-version/', LiveVersionView.as_view(), name='live-version'),
+    path('audit-logs/', AuditLogListView.as_view(), name='audit-logs'),
+    path('system-health/', SystemHealthView.as_view(), name='system-health'),
     path('', include('apps.accounts.urls')),
     path('', include('apps.orders.urls')),
     path('', include('apps.payments.urls')),

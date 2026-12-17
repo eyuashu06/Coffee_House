@@ -892,6 +892,58 @@ class RestaurantSettingsApiTests(TestCase):
             self.assertFalse(res_reclose.data['is_open'])
             self.assertFalse(res_reclose.data['is_currently_open'])
 
+    def test_opening_during_hours_keeps_auto_schedule_and_late_override_expires(self):
+        import datetime
+        from django.test import override_settings
+        from django.utils import timezone
+
+        venue = RestaurantSettings.get_settings()
+        venue.is_open = True
+        venue.auto_schedule = True
+        venue.manual_override_until = None
+        venue.save()
+
+        self.client.force_authenticate(self.manager)
+
+        # 1. Opening during operating hours keeps auto_schedule=True so night closing works
+        with override_settings(TESTING=False), mock.patch.object(
+            RestaurantSettings, 'is_store_within_operating_hours', return_value=True
+        ):
+            res_day = self.client.patch(
+                '/api/v1/restaurant-settings/',
+                {'is_open': True},
+                format='json',
+            )
+            self.assertEqual(res_day.status_code, status.HTTP_200_OK)
+            self.assertTrue(res_day.data['auto_schedule'])
+            self.assertTrue(res_day.data['is_currently_open'])
+            self.assertIsNone(res_day.data['manual_override_until'])
+
+        # 2. Opening outside operating hours sets a temporary override until next opening
+        with override_settings(TESTING=False), mock.patch.object(
+            RestaurantSettings, 'is_store_within_operating_hours', return_value=False
+        ):
+            res_night = self.client.patch(
+                '/api/v1/restaurant-settings/',
+                {'is_open': True},
+                format='json',
+            )
+            self.assertEqual(res_night.status_code, status.HTTP_200_OK)
+            self.assertFalse(res_night.data['auto_schedule'])
+            self.assertTrue(res_night.data['is_currently_open'])
+            self.assertIsNotNone(res_night.data['manual_override_until'])
+
+            # Simulate next morning after override expires -> auto_schedule resumes and closes at night
+            venue.refresh_from_db()
+            venue.manual_override_until = timezone.now() - datetime.timedelta(minutes=1)
+            venue.save(update_fields=['manual_override_until'])
+
+            res_next_night = self.client.get('/api/v1/restaurant-settings/')
+            self.assertEqual(res_next_night.status_code, status.HTTP_200_OK)
+            self.assertEqual(res_next_night['Cache-Control'], 'no-store')
+            self.assertTrue(res_next_night.data['auto_schedule'])
+            self.assertFalse(res_next_night.data['is_currently_open'])
+
 
 class OrderLifecycleAutoAdvanceTests(TestCase):
     def setUp(self):
@@ -978,7 +1030,367 @@ class OrderLifecycleAutoAdvanceTests(TestCase):
         )
 
         # 45 minutes later: spans PLACED (2m) -> ACCEPTED (2m) -> PREPARING (20m) -> READY (2m) -> OUT_FOR_DELIVERY (15m) -> COMPLETED
-        advance_order_if_due(order, now=t0 + timezone.timedelta(minutes=45))
+        advance_order_if_due(order, now=t0 + timedelta(minutes=45))
         order.refresh_from_db()
         self.assertEqual(order.status, 'COMPLETED')
+
+
+class RemainingSRSOrdersTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            username='srs_customer',
+            email='srscustomer@coffeereceipts.com',
+            phone='+251911777888',
+            password='Password123!',
+            role='CUSTOMER',
+            loyalty_points=120,
+        )
+        self.manager = User.objects.create_user(
+            username='srs_manager',
+            email='srsmanager@coffeereceipts.com',
+            password='Password123!',
+            role='MANAGER',
+            is_staff=True,
+        )
+        self.item = make_menu_item('Yirgacheffe Pour Over', Decimal('250.00'))
+        self.settings_obj = RestaurantSettings.get_settings()
+        self.settings_obj.is_open = True
+        self.settings_obj.auto_schedule = False
+        self.settings_obj.save()
+
+    def test_scheduled_order_creation_and_past_rejection(self):
+        import datetime
+
+        self.client.force_authenticate(self.customer)
+        eat_tz = RestaurantSettings._eat_timezone()
+        tomorrow = timezone.localtime(timezone.now(), eat_tz).date() + timedelta(days=1)
+        future_dt = datetime.datetime.combine(
+            tomorrow, datetime.time(12, 0), tzinfo=eat_tz
+        ).isoformat()
+        res = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'SRS Tester',
+            'contact_phone': '+251911777888',
+            'scheduled_for': future_dt,
+            'items': [{'menu_item': self.item.id, 'quantity': 1}],
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertIsNotNone(res.data['scheduled_for'])
+
+        past_dt = (timezone.now() - timedelta(hours=1)).isoformat()
+        bad_res = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'SRS Tester',
+            'contact_phone': '+251911777888',
+            'scheduled_for': past_dt,
+            'items': [{'menu_item': self.item.id, 'quantity': 1}],
+        }, format='json')
+        self.assertEqual(bad_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_holiday_closure_crud_and_store_settings_flag(self):
+        import datetime
+        from apps.orders.models import HolidayClosure
+
+        today_et = datetime.datetime.now(RestaurantSettings._eat_timezone()).date()
+        self.client.force_authenticate(self.customer)
+        forbidden = self.client.post('/api/v1/holidays/', {
+            'date': today_et.isoformat(),
+            'reason': 'Unauthorized',
+        }, format='json')
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(self.manager)
+        created = self.client.post('/api/v1/holidays/', {
+            'date': today_et.isoformat(),
+            'reason': 'Meskel Holiday',
+            'is_closed': True,
+        }, format='json')
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(HolidayClosure.objects.count(), 1)
+
+        settings_res = self.client.get('/api/v1/restaurant-settings/')
+        self.assertEqual(settings_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(settings_res.data['is_currently_open'])
+        self.assertEqual(settings_res.data['active_holiday_reason'], 'Meskel Holiday')
+
+    def test_menu_item_time_window_rejected_when_outside_hours(self):
+        import datetime
+        from datetime import time
+
+        # Pick a 1-hour window 12 hours away from current Addis time so it is guaranteed outside now
+        now_et = datetime.datetime.now(RestaurantSettings._eat_timezone())
+        away_hour = (now_et.hour + 12) % 24
+        window_item = make_menu_item('Afternoon Pastry', Decimal('150.00'))
+        window_item.available_from = time(away_hour, 0)
+        window_item.available_until = time(away_hour, 59)
+        window_item.save()
+
+        self.client.force_authenticate(self.customer)
+        res = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'SRS Tester',
+            'contact_phone': '+251911777888',
+            'items': [{'menu_item': window_item.id, 'quantity': 1}],
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_loyalty_points_redeem_and_earn_on_completion(self):
+        self.client.force_authenticate(self.customer)
+        res = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'SRS Tester',
+            'contact_phone': '+251911777888',
+            'redeem_points': 50,
+            'items': [{'menu_item': self.item.id, 'quantity': 1}],
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(pk=res.data['id'])
+        self.assertEqual(order.loyalty_points_used, 50)
+        self.assertEqual(order.total_amount_etb, Decimal('200.00'))
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.loyalty_points, 70)
+
+        # Excessive redeem rejected
+        bad_redeem = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'SRS Tester',
+            'contact_phone': '+251911777888',
+            'redeem_points': 999,
+            'items': [{'menu_item': self.item.id, 'quantity': 1}],
+        }, format='json')
+        self.assertEqual(bad_redeem.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Mark payment PAID + advance to COMPLETED to award loyalty points (200 / 50 = 4 pts)
+        Payment.objects.create(
+            order=order,
+            tx_ref='TX-LOYALTY-1',
+            payment_method='cash',
+            amount_etb=order.total_amount_etb,
+            status='SUCCESS',
+        )
+        order.status = 'READY'
+        order.save(update_fields=['status'])
+
+        self.client.force_authenticate(self.manager)
+        with mock.patch('apps.accounts.services.send_order_status_sms') as mock_sms:
+            status_res = self.client.post(f'/api/v1/orders/{order.id}/update_status/', {
+                'status': 'COMPLETED',
+            }, format='json')
+            self.assertEqual(status_res.status_code, status.HTTP_200_OK)
+            self.assertTrue(mock_sms.called)
+
+        order.refresh_from_db()
+        self.assertTrue(order.loyalty_awarded)
+        self.assertEqual(order.loyalty_points_earned, 4)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.loyalty_points, 74)
+
+    def test_order_rating_and_long_wait_alerts(self):
+        old_time = timezone.now() - timedelta(minutes=55)
+        order = Order.objects.create(
+            order_number='ORD-WAIT-001',
+            customer=self.customer,
+            contact_name='Wait Tester',
+            contact_phone='+251911777888',
+            order_type='PICKUP',
+            subtotal_etb=Decimal('250.00'),
+            total_amount_etb=Decimal('250.00'),
+            status='PREPARING',
+            estimated_prep_minutes=15,
+            placed_at=old_time,
+            step_started_at=old_time,
+        )
+
+        self.client.force_authenticate(self.manager)
+        analytics_res = self.client.get('/api/v1/analytics/')
+        self.assertEqual(analytics_res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(analytics_res.data['long_wait_count'], 1)
+        self.assertTrue(any(o['order_number'] == 'ORD-WAIT-001' for o in analytics_res.data['long_wait_orders']))
+
+        # Rating requires COMPLETED status
+        self.client.force_authenticate(self.customer)
+        early_rate = self.client.post(f'/api/v1/orders/{order.id}/rate/', {'rating': 5}, format='json')
+        self.assertEqual(early_rate.status_code, status.HTTP_400_BAD_REQUEST)
+
+        order.status = 'COMPLETED'
+        order.save(update_fields=['status'])
+        ok_rate = self.client.post(f'/api/v1/orders/{order.id}/rate/', {
+            'rating': 5,
+            'feedback': 'Amazing espresso!',
+        }, format='json')
+        self.assertEqual(ok_rate.status_code, status.HTTP_200_OK)
+        order.refresh_from_db()
+        self.assertEqual(order.rating, 5)
+        self.assertEqual(order.feedback, 'Amazing espresso!')
+
+
+class DeliveryZoneAndTaxSettingsTests(TestCase):
+    """Verify FR-D6 delivery zone CRUD and FR-D7/FR-C4 server-side tax calculation."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = User.objects.create_user(
+            username='taxcustomer',
+            email='taxcustomer@bunahub.et',
+            password='TestPassword123!',
+            role='CUSTOMER',
+            phone='+251911223344',
+        )
+        self.manager = User.objects.create_user(
+            username='taxmanager',
+            email='taxmanager@bunahub.et',
+            password='TestPassword123!',
+            role='MANAGER',
+            is_staff=True,
+        )
+        self.item = make_menu_item('Taxed Latte', Decimal('200.00'))
+        settings_obj = RestaurantSettings.get_settings()
+        settings_obj.is_open = True
+        settings_obj.auto_schedule = False
+        settings_obj.save()
+
+    def test_delivery_zone_crud_permissions_and_filtering(self):
+        # Customer cannot create a zone
+        self.client.force_authenticate(self.customer)
+        forbidden = self.client.post('/api/v1/delivery-zones/', {
+            'name': 'CMC',
+            'delivery_fee_etb': '90.00',
+        }, format='json')
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Manager creates active and paused zones
+        self.client.force_authenticate(self.manager)
+        created = self.client.post('/api/v1/delivery-zones/', {
+            'name': 'CMC',
+            'delivery_fee_etb': '90.00',
+            'is_active': True,
+        }, format='json')
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        zone_id = created.data['id']
+
+        paused = self.client.post('/api/v1/delivery-zones/', {
+            'name': 'Ayat',
+            'delivery_fee_etb': '120.00',
+            'is_active': False,
+        }, format='json')
+        self.assertEqual(paused.status_code, status.HTTP_201_CREATED)
+
+        # Public list only shows active zones
+        self.client.force_authenticate(None)
+        public_list = self.client.get('/api/v1/delivery-zones/')
+        self.assertEqual(public_list.status_code, status.HTTP_200_OK)
+        names_public = [z['name'] for z in (public_list.data if isinstance(public_list.data, list) else public_list.data['results'])]
+        self.assertIn('CMC', names_public)
+        self.assertNotIn('Ayat', names_public)
+
+        # Manager with ?all=true sees paused zones too
+        self.client.force_authenticate(self.manager)
+        mgr_list = self.client.get('/api/v1/delivery-zones/?all=true')
+        names_mgr = [z['name'] for z in (mgr_list.data if isinstance(mgr_list.data, list) else mgr_list.data['results'])]
+        self.assertIn('CMC', names_mgr)
+        self.assertIn('Ayat', names_mgr)
+
+        # Manager updates fee and deletes zone
+        updated = self.client.patch(f'/api/v1/delivery-zones/{zone_id}/', {
+            'delivery_fee_etb': '95.00',
+        }, format='json')
+        self.assertEqual(updated.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(str(updated.data['delivery_fee_etb'])), Decimal('95.00'))
+
+        deleted = self.client.delete(f'/api/v1/delivery-zones/{zone_id}/')
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(DeliveryZone.objects.filter(pk=zone_id).exists())
+
+    def test_tax_rate_settings_and_server_side_order_tax(self):
+        zone = DeliveryZone.objects.create(name='Bole', delivery_fee_etb=Decimal('50.00'), is_active=True)
+
+        self.client.force_authenticate(self.manager)
+        settings_res = self.client.patch('/api/v1/restaurant-settings/', {
+            'default_prep_minutes': 25,
+            'tax_rate_percent': '15.00',
+        }, format='json')
+        self.assertEqual(settings_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(str(settings_res.data['tax_rate_percent'])), Decimal('15.00'))
+        self.assertEqual(settings_res.data['default_prep_minutes'], 25)
+
+        # Invalid tax rate rejected
+        bad_tax = self.client.patch('/api/v1/restaurant-settings/', {
+            'tax_rate_percent': '85.00',
+        }, format='json')
+        self.assertEqual(bad_tax.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Customer places delivery order; server ignores tampered tax/total and computes 15% on 200.00 = 30.00 + 50.00 delivery = 280.00
+        self.client.force_authenticate(self.customer)
+        order_res = self.client.post('/api/v1/orders/', {
+            'order_type': 'DELIVERY',
+            'delivery_zone': zone.id,
+            'delivery_address': 'Bole Atlas',
+            'contact_name': 'Tax Customer',
+            'contact_phone': '+251911223344',
+            'tax_etb': '0.00',
+            'total_amount_etb': '1.00',
+            'items': [{'menu_item': self.item.id, 'quantity': 1}],
+        }, format='json')
+        self.assertEqual(order_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(str(order_res.data['subtotal_etb'])), Decimal('200.00'))
+        self.assertEqual(Decimal(str(order_res.data['tax_rate_percent'])), Decimal('15.00'))
+        self.assertEqual(Decimal(str(order_res.data['tax_etb'])), Decimal('30.00'))
+        self.assertEqual(Decimal(str(order_res.data['delivery_fee_etb'])), Decimal('50.00'))
+        self.assertEqual(Decimal(str(order_res.data['total_amount_etb'])), Decimal('280.00'))
+
+    def test_global_order_rules_and_busy_mode(self):
+        self.client.force_authenticate(self.manager)
+        cfg = self.client.patch('/api/v1/restaurant-settings/', {
+            'min_order_etb': '300.00',
+            'max_items_per_order': 3,
+            'busy_mode': True,
+            'busy_extra_prep_minutes': 12,
+            'busy_pause_orders': False,
+        }, format='json')
+        self.assertEqual(cfg.status_code, status.HTTP_200_OK)
+        self.assertTrue(cfg.data['busy_mode'])
+        self.assertFalse(cfg.data['is_busy_paused'])
+
+        self.client.force_authenticate(self.customer)
+        # 1 item * 200.00 = 200.00 < min_order_etb 300.00 -> rejected
+        too_small = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'Rule Tester',
+            'contact_phone': '+251911223344',
+            'items': [{'menu_item': self.item.id, 'quantity': 1}],
+        }, format='json')
+        self.assertEqual(too_small.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 4 items > max_items_per_order 3 -> rejected
+        too_many = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'Rule Tester',
+            'contact_phone': '+251911223344',
+            'items': [{'menu_item': self.item.id, 'quantity': 4}],
+        }, format='json')
+        self.assertEqual(too_many.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 2 items = 400.00 -> accepted with +12 min busy buffer (20 + 12 = 32 min)
+        ok_order = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'Rule Tester',
+            'contact_phone': '+251911223344',
+            'items': [{'menu_item': self.item.id, 'quantity': 2}],
+        }, format='json')
+        self.assertEqual(ok_order.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(ok_order.data['estimated_prep_minutes'], 32)
+
+        # Pausing new orders in busy mode blocks checkout with 503
+        self.client.force_authenticate(self.manager)
+        self.client.patch('/api/v1/restaurant-settings/', {'busy_pause_orders': True}, format='json')
+        self.client.force_authenticate(self.customer)
+        paused_res = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'Rule Tester',
+            'contact_phone': '+251911223344',
+            'items': [{'menu_item': self.item.id, 'quantity': 2}],
+        }, format='json')
+        self.assertEqual(paused_res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
 

@@ -43,6 +43,7 @@ class User(AbstractUser):
         help_text='Format: +2519XXXXXXXX, 09XXXXXXXX, or 9XXXXXXXX'
     )
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='CUSTOMER')
+    loyalty_points = models.PositiveIntegerField(default=0)
 
     def save(self, *args, **kwargs):
         if self.phone:
@@ -145,3 +146,21 @@ class SignupOTP(models.Model):
 
     def __str__(self):
         return f"SignupOTP for {self.email} / {self.phone}: {self.otp_code} (Verified: {self.is_verified})"
+
+
+class PushSubscription(models.Model):
+    """Browser/PWA Web Push subscription for live order & staff alerts (SRS FR-N3)."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='push_subscriptions')
+    endpoint = models.URLField(max_length=600, unique=True)
+    p256dh = models.CharField(max_length=255)
+    auth = models.CharField(max_length=255)
+    user_agent = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return f"PushSubscription for {self.user.username} ({self.endpoint[:40]}...)"

@@ -27,6 +27,29 @@ class MenuItem(models.Model):
     image_url = models.URLField(max_length=500, blank=True, help_text='External image link fallback')
     is_available = models.BooleanField(default=True)
     is_signature = models.BooleanField(default=False)
+    is_popular = models.BooleanField(default=False)
+    is_new = models.BooleanField(default=False)
+    is_daily_special = models.BooleanField(default=False)
+    available_from = models.TimeField(
+        null=True,
+        blank=True,
+        help_text='Optional daily start time in EAT (e.g. 07:00 for breakfast menu)',
+    )
+    available_until = models.TimeField(
+        null=True,
+        blank=True,
+        help_text='Optional daily end time in EAT (e.g. 11:30 for breakfast menu)',
+    )
+    dietary_tags = models.JSONField(
+        default=list,
+        blank=True,
+        help_text='Dietary labels e.g. ["vegan", "vegetarian", "gluten_free", "dairy_free", "spicy"]',
+    )
+    allergens = models.JSONField(
+        default=list,
+        blank=True,
+        help_text='Allergen warnings e.g. ["dairy", "gluten", "nuts", "soy", "eggs"]',
+    )
     prep_minutes = models.PositiveIntegerField(
         default=20,
         help_text='Estimated kitchen prep time in minutes for this item. Drinks and food can have different values; the order prep time is the slowest item in the order.',
@@ -36,6 +59,40 @@ class MenuItem(models.Model):
 
     class Meta:
         ordering = ['category', 'name']
+
+    def is_available_now(self, dt=None):
+        """Return True when item is enabled and within its optional EAT time window."""
+        if not self.is_available:
+            return False
+        if not self.available_from and not self.available_until:
+            return True
+
+        import datetime
+        import zoneinfo
+        from django.utils import timezone
+
+        try:
+            eat_tz = zoneinfo.ZoneInfo('Africa/Addis_Ababa')
+        except Exception:
+            eat_tz = datetime.timezone(datetime.timedelta(hours=3))
+
+        if dt is None:
+            dt = datetime.datetime.now(eat_tz)
+        elif timezone.is_aware(dt):
+            dt = dt.astimezone(eat_tz)
+        else:
+            dt = dt.replace(tzinfo=eat_tz)
+
+        current_t = dt.time()
+        start = self.available_from
+        end = self.available_until
+        if start and end:
+            if start <= end:
+                return start <= current_t <= end
+            return current_t >= start or current_t <= end
+        if start:
+            return current_t >= start
+        return current_t <= end
 
     def get_image_display(self):
         if self.image:
