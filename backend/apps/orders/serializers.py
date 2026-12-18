@@ -422,17 +422,21 @@ class OrderSerializer(serializers.ModelSerializer):
         # Whatever the browser sent in total_amount_etb / discount_etb is discarded.
         discounted_subtotal = max(Decimal('0.00'), items_subtotal - discount_etb)
 
-        # Optional loyalty point redemption (1 point = 1 ETB discount, atomic under row lock)
+        # Optional loyalty point redemption (1 point = 1 ETB discount) and order
+        # creation share one atomic transaction so any line-creation failure rolls
+        # back the point deduction cleanly.
+        from django.contrib.auth import get_user_model
+        from django.db import transaction
+
         try:
             requested_points = int(self.initial_data.get('redeem_points') or 0)
         except (TypeError, ValueError):
             requested_points = 0
-        points_used = 0
-        if requested_points > 0 and validated_data.get('customer') is not None:
-            from django.contrib.auth import get_user_model
-            from django.db import transaction
-            UserModel = get_user_model()
-            with transaction.atomic():
+
+        with transaction.atomic():
+            points_used = 0
+            if requested_points > 0 and validated_data.get('customer') is not None:
+                UserModel = get_user_model()
                 locked_user = UserModel.objects.select_for_update().get(pk=validated_data['customer'].pk)
                 available_points = int(locked_user.loyalty_points or 0)
                 if requested_points > available_points:
@@ -449,35 +453,35 @@ class OrderSerializer(serializers.ModelSerializer):
                     loyalty_tag = f"Loyalty (-{points_used} pts)"
                     promo_title = f"{promo_title} + {loyalty_tag}" if promo_title else loyalty_tag
 
-        tax_rate = Decimal(str(venue_settings.tax_rate_percent or '0.00'))
-        tax_etb = (
-            (discounted_subtotal * tax_rate / Decimal('100')).quantize(Decimal('0.01'))
-            if tax_rate > Decimal('0.00')
-            else Decimal('0.00')
-        )
+            tax_rate = Decimal(str(venue_settings.tax_rate_percent or '0.00'))
+            tax_etb = (
+                (discounted_subtotal * tax_rate / Decimal('100')).quantize(Decimal('0.01'))
+                if tax_rate > Decimal('0.00')
+                else Decimal('0.00')
+            )
 
-        validated_data['subtotal_etb'] = items_subtotal
-        validated_data['discount_etb'] = discount_etb
-        validated_data['promo_title'] = promo_title[:150]
-        validated_data['loyalty_points_used'] = points_used
-        validated_data['tax_rate_percent'] = tax_rate
-        validated_data['tax_etb'] = tax_etb
-        validated_data['total_amount_etb'] = discounted_subtotal + tax_etb + delivery_fee
+            validated_data['subtotal_etb'] = items_subtotal
+            validated_data['discount_etb'] = discount_etb
+            validated_data['promo_title'] = promo_title[:150]
+            validated_data['loyalty_points_used'] = points_used
+            validated_data['tax_rate_percent'] = tax_rate
+            validated_data['tax_etb'] = tax_etb
+            validated_data['total_amount_etb'] = discounted_subtotal + tax_etb + delivery_fee
 
-        order = Order.objects.create(**validated_data)
+            order = Order.objects.create(**validated_data)
 
-        for line in prepared_lines:
-            fields = line['fields']
-            # The serializer's FK field must accept the raw MenuItem instance, which
-            # the default ModelSerializer only does when the FK is declared on the
-            # outer serializer. That is already true here: items = OrderItemSerializer
-            # declares menu_item as a field, so during create() DRF lets us pass the
-            # resolved MenuItem directly.
-            order_item = OrderItem.objects.create(order=order, **fields)
-            order_item.refresh_from_db()
+            for line in prepared_lines:
+                fields = line['fields']
+                # The serializer's FK field must accept the raw MenuItem instance, which
+                # the default ModelSerializer only does when the FK is declared on the
+                # outer serializer. That is already true here: items = OrderItemSerializer
+                # declares menu_item as a field, so during create() DRF lets us pass the
+                # resolved MenuItem directly.
+                order_item = OrderItem.objects.create(order=order, **fields)
+                order_item.refresh_from_db()
 
-            for add_on in line['add_ons']:
-                OrderItemAddOn.objects.create(order_item=order_item, **add_on)
+                for add_on in line['add_ons']:
+                    OrderItemAddOn.objects.create(order_item=order_item, **add_on)
 
         return order
 
@@ -536,78 +540,81 @@ class OrderSerializer(serializers.ModelSerializer):
         Build one order line, resolving the menu price, the chosen variant and any
         add-ons from the database. Nothing about pricing is trusted from the client.
         """
-        item_info = dict(item_info)
-        add_ons_data = list(item_info.pop('add_ons', []) or [])
+        if not isinstance(item_info, dict):
+            raise serializers.ValidationError({'items': ['Each order item must be an object.']})
+        add_ons_data = list(item_info.get('add_ons') or [])
         menu_item_id = item_info.get('menu_item')
         menu_item = None
         if isinstance(menu_item_id, MenuItem):
             menu_item = menu_item_id
-        elif menu_item_id is not None:
+        elif menu_item_id not in (None, ''):
             try:
                 menu_item = MenuItem.objects.select_related('category').prefetch_related('variants', 'add_ons').get(pk=menu_item_id)
-            except MenuItem.DoesNotExist:
-                menu_item = None
+            except (MenuItem.DoesNotExist, TypeError, ValueError):
+                raise serializers.ValidationError({'items': ['Selected menu item does not exist.']})
 
-        item_info['menu_item'] = menu_item
+        if menu_item is None:
+            raise serializers.ValidationError({'items': ['Each order item must reference a valid menu item.']})
 
-        base_price = Decimal('0')
-        if menu_item:
-            if not menu_item.is_available:
-                raise serializers.ValidationError({'items': [f"'{menu_item.name}' is currently sold out."]})
-            if (menu_item.available_from or menu_item.available_until) and not menu_item.is_available_now():
-                window_str = f"{menu_item.available_from.strftime('%H:%M') if menu_item.available_from else 'open'} – {menu_item.available_until.strftime('%H:%M') if menu_item.available_until else 'close'} EAT"
-                raise serializers.ValidationError({
-                    'items': [f"'{menu_item.name}' is only available during {window_str}."]
-                })
-            base_price = Decimal(str(menu_item.base_price_etb))
-            if not item_info.get('item_name'):
-                item_info['item_name'] = menu_item.name
+        if not menu_item.is_available:
+            raise serializers.ValidationError({'items': [f"'{menu_item.name}' is currently sold out."]})
+        if (menu_item.available_from or menu_item.available_until) and not menu_item.is_available_now():
+            window_str = f"{menu_item.available_from.strftime('%H:%M') if menu_item.available_from else 'open'} – {menu_item.available_until.strftime('%H:%M') if menu_item.available_until else 'close'} EAT"
+            raise serializers.ValidationError({
+                'items': [f"'{menu_item.name}' is only available during {window_str}."]
+            })
 
-        # Client-supplied unit price is only a fallback when we have no menu item
-        unit_price = base_price or Decimal(str(item_info.get('unit_price_etb') or '0'))
+        unit_price = Decimal(str(menu_item.base_price_etb))
+        item_name = menu_item.name[:150]
 
         # Chosen variant (e.g. "400ml Large" +80 ETB) - priced from the menu
-        variant_name = (item_info.get('variant_name') or '').strip()
-        if menu_item and variant_name:
+        variant_name = str(item_info.get('variant_name') or '').strip()
+        if variant_name:
             variant = next(
                 (v for v in menu_item.variants.all() if v.name.lower() == variant_name.lower()),
                 None,
             )
             if variant:
                 unit_price += Decimal(str(variant.price_modifier_etb))
+                variant_name = variant.name[:100]
             else:
                 variant_name = ''
-        item_info['variant_name'] = variant_name
 
         # Add-ons - priced from the menu; anything not on the item's add-on list is
         # dropped so a client cannot invent products or free extras.
         resolved_add_ons = []
         for add_on in add_ons_data:
-            name = (add_on.get('add_on_name') or '').strip()
+            if not isinstance(add_on, dict):
+                continue
+            name = str(add_on.get('add_on_name') or '').strip()
             if not name:
                 continue
-            price = None
-            if menu_item:
-                match = next(
-                    (a for a in menu_item.add_ons.all() if a.name.lower() == name.lower()),
-                    None,
-                )
-                if match:
-                    name, price = match.name, Decimal(str(match.price_etb))
-                else:
-                    continue  # not offered for this item
-            if price is None:
-                price = Decimal(str(add_on.get('price_etb') or '0'))
+            match = next(
+                (a for a in menu_item.add_ons.all() if a.name.lower() == name.lower()),
+                None,
+            )
+            if not match:
+                continue  # not offered for this item
+            price = Decimal(str(match.price_etb))
             unit_price += price
-            resolved_add_ons.append({'add_on_name': name, 'price_etb': price})
+            resolved_add_ons.append({'add_on_name': match.name[:100], 'price_etb': price})
 
-        if not unit_price:
-            unit_price = Decimal('100.00')
-        if not item_info.get('item_name'):
-            item_info['item_name'] = 'Artisanal Selection'
+        try:
+            raw_qty = int(item_info.get('quantity') or 1)
+        except (TypeError, ValueError):
+            raw_qty = 1
+        qty = max(1, min(raw_qty, MAX_ORDER_ITEM_QUANTITY))
 
-        item_info['unit_price_etb'] = unit_price
-        qty = max(1, min(int(item_info.get('quantity') or 1), MAX_ORDER_ITEM_QUANTITY))
-        item_info['subtotal_etb'] = unit_price * qty
+        sanitized_fields = {
+            'menu_item': menu_item,
+            'item_name': item_name,
+            'variant_name': variant_name,
+            'unit_price_etb': unit_price,
+            'quantity': qty,
+            'subtotal_etb': unit_price * qty,
+            'temperature': str(item_info.get('temperature') or 'Hot').strip()[:20],
+            'milk_choice': str(item_info.get('milk_choice') or 'Oat Silk (Barista)').strip()[:50],
+            'notes': str(item_info.get('notes') or '').strip()[:500],
+        }
 
-        return {'fields': item_info, 'add_ons': resolved_add_ons}
+        return {'fields': sanitized_fields, 'add_ons': resolved_add_ons}

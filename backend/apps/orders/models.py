@@ -419,6 +419,43 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from apps.accounts.models import Notification, User
 
+
+def reverse_order_loyalty_points(locked_order, reverse_earned=False):
+    """
+    Idempotently restore redeemed loyalty points (and optionally claw back earned
+    points on refund) inside an active transaction where `locked_order` is locked.
+    """
+    if not locked_order or not locked_order.customer_id:
+        return 0, 0
+
+    used = int(locked_order.loyalty_points_used or 0)
+    earned_to_claw_back = (
+        int(locked_order.loyalty_points_earned or 0)
+        if (reverse_earned and locked_order.loyalty_awarded)
+        else 0
+    )
+    if used == 0 and earned_to_claw_back == 0:
+        return 0, 0
+
+    locked_user = User.objects.select_for_update().get(pk=locked_order.customer_id)
+    current = int(locked_user.loyalty_points or 0)
+    locked_user.loyalty_points = max(0, current + used - earned_to_claw_back)
+    locked_user.save(update_fields=['loyalty_points'])
+
+    update_fields = []
+    if used > 0:
+        locked_order.loyalty_points_used = 0
+        update_fields.append('loyalty_points_used')
+    if earned_to_claw_back > 0:
+        locked_order.loyalty_points_earned = 0
+        locked_order.loyalty_awarded = False
+        update_fields.extend(['loyalty_points_earned', 'loyalty_awarded'])
+    if update_fields:
+        locked_order.save(update_fields=update_fields)
+
+    return used, earned_to_claw_back
+
+
 @receiver(post_save, sender=OrderStatusHistory)
 def create_order_status_notification(sender, instance, created, **kwargs):
     if kwargs.get('raw', False):

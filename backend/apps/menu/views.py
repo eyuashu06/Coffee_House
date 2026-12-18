@@ -230,7 +230,7 @@ class MenuItemViewSet(viewsets.ModelViewSet):
             actor=self.request.user,
             target_type='MenuItem',
             target_id=instance.pk,
-            details={'name': instance.name, 'price_etb': str(instance.price_etb)},
+            details={'name': instance.name, 'base_price_etb': str(instance.base_price_etb)},
             request=self.request,
         )
 
@@ -245,23 +245,11 @@ class MenuItemViewSet(viewsets.ModelViewSet):
             target_id=instance.pk,
             details={
                 'name': instance.name,
-                'price_etb': str(instance.price_etb),
+                'base_price_etb': str(instance.base_price_etb),
                 'is_available': instance.is_available,
             },
             request=self.request,
         )
-
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        if instance.items.exists():
-            return Response(
-                {
-                    'error': 'Cannot delete a category that still has menu items. '
-                             'Reassign or delete its items first, or deactivate the category instead.'
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return super().destroy(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
         item_id = instance.pk

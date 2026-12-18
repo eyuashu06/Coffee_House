@@ -45,5 +45,5 @@ class TableReservationSerializer(serializers.ModelSerializer):
     class Meta:
         model = TableReservation
         fields = '__all__'
-        read_only_fields = ['user', 'created_at']
+        read_only_fields = ['user', 'order_code', 'created_at']
 

@@ -1065,41 +1065,46 @@ class RejectPaymentView(APIView):
 
     def post(self, request, pk):
         from django.utils import timezone
+        from apps.orders.models import reverse_order_loyalty_points
 
-        try:
-            if str(pk).isdigit():
-                payment = Payment.objects.select_related('order').filter(pk=int(pk)).first()
-                if not payment:
-                    payment = Payment.objects.select_related('order').filter(order_id=int(pk)).order_by('-created_at').first()
-                if not payment:
-                    raise Payment.DoesNotExist
-            else:
-                payment = Payment.objects.select_related('order').filter(tx_ref=str(pk)).first()
-                if not payment:
-                    payment = Payment.objects.select_related('order').filter(order__order_number=str(pk)).order_by('-created_at').first()
-                if not payment:
-                    raise Payment.DoesNotExist
-        except Payment.DoesNotExist:
-            return Response({'error': 'Payment transaction not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-        reason = request.data.get('reason', 'Payment verification failed by manager.').strip()
+        reason = (request.data.get('reason') or 'Payment verification failed by manager.').strip()
         cancel_order = request.data.get('cancel_order', False)
 
-        payment.approved_by = request.user
-        payment.approved_at = timezone.now()
-        payment.approval_notes = f"Rejected: {reason}"
-        payment.mark_as_failed(
-            reason=reason,
-            raw_data=f"Rejected by {request.user.username}: {reason}",
-            gateway_status='rejected'
-        )
+        with transaction.atomic():
+            qs = Payment.objects.select_for_update().select_related('order')
+            if str(pk).isdigit():
+                payment = qs.filter(pk=int(pk)).first()
+                if not payment:
+                    payment = qs.filter(order_id=int(pk)).order_by('-created_at').first()
+            else:
+                payment = qs.filter(tx_ref=str(pk)).first()
+                if not payment:
+                    payment = qs.filter(order__order_number=str(pk)).order_by('-created_at').first()
 
-        if cancel_order:
-            order = payment.order
-            if order.status == 'PENDING_PAYMENT':
+            if not payment:
+                return Response({'error': 'Payment transaction not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            if payment.status in ('SUCCESS', 'REFUNDED'):
+                return Response(
+                    {'error': 'Cannot reject a payment that has already succeeded or been refunded.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            order = Order.objects.select_for_update().get(pk=payment.order_id)
+            payment.approved_by = request.user
+            payment.approved_at = timezone.now()
+            payment.approval_notes = f"Rejected: {reason}"
+            payment.mark_as_failed(
+                reason=reason,
+                raw_data=f"Rejected by {request.user.username}: {reason}",
+                gateway_status='rejected'
+            )
+
+            if cancel_order and order.status == 'PENDING_PAYMENT':
                 order.status = 'CANCELLED'
                 order.rejection_reason = reason
-                order.save()
+                order.save(update_fields=['status', 'rejection_reason'])
+                reverse_order_loyalty_points(order, reverse_earned=False)
                 OrderStatusHistory.objects.create(
                     order=order,
                     status='CANCELLED',
@@ -1107,19 +1112,20 @@ class RejectPaymentView(APIView):
                     notes=f"Order cancelled due to payment rejection: {reason}"
                 )
 
-        bump_live_version('orders')
+            transaction.on_commit(lambda: bump_live_version('orders'))
+
         record_audit_event(
             'payment.rejected',
             actor=request.user,
             target_type='Payment',
             target_id=payment.tx_ref,
-            details={'order_number': payment.order.order_number, 'cancel_order': bool(cancel_order)},
+            details={'order_number': order.order_number, 'cancel_order': bool(cancel_order)},
             request=request,
         )
         return Response({
-            'message': f"Payment for Order #{payment.order.order_number} rejected.",
+            'message': f"Payment for Order #{order.order_number} rejected.",
             'payment': PaymentSerializer(payment).data,
-            'order_status': payment.order.status,
+            'order_status': order.status,
         }, status=status.HTTP_200_OK)
 
 
@@ -1174,12 +1180,14 @@ class RefundPaymentView(APIView):
             payment.mark_as_refunded(actor=request.user, reason=reason)
 
             order = Order.objects.select_for_update().get(pk=payment.order_id)
-            from apps.orders.workflow import CLOSED_STATUSES
-            if order.status not in CLOSED_STATUSES:
+            from apps.orders.models import reverse_order_loyalty_points
+            if order.status not in ('CANCELLED', 'REJECTED', 'EXPIRED'):
                 order.status = 'CANCELLED'
                 order.rejection_reason = f"Refunded: {reason}"
                 order.step_started_at = payment.refunded_at
                 order.save(update_fields=['status', 'rejection_reason', 'step_started_at'])
+
+            reverse_order_loyalty_points(order, reverse_earned=True)
 
             OrderStatusHistory.objects.create(
                 order=order,
@@ -1187,8 +1195,8 @@ class RefundPaymentView(APIView):
                 changed_by=request.user,
                 notes=f"Payment refunded: {reason[:220]}",
             )
+            transaction.on_commit(lambda: bump_live_version('orders'))
 
-        bump_live_version('orders')
         record_audit_event(
             'payment.refunded',
             actor=request.user,
@@ -1269,30 +1277,50 @@ class VerifyBankPaymentView(APIView):
                 expected_amount=payment.amount_etb
             )
 
-        # Record verification results on payment
-        payment.verified_at = timezone.now()
-        if res.get('verified'):
-            payment.gateway_status = 'verified'
-            payment.approval_notes = f"Verified by {res.get('provider')}: {res.get('message')}"
-            payment.raw_response = json.dumps(res)
+        # Record verification results on payment under row locks (outside the external HTTP call)
+        approved_now = False
+        with transaction.atomic():
+            locked_payment = Payment.objects.select_for_update().select_related('order').get(pk=payment.pk)
+            locked_order = Order.objects.select_for_update().get(pk=locked_payment.order_id)
+            locked_payment.order = locked_order
+            locked_payment.verified_at = timezone.now()
 
-            # Auto approve if requested by manager or auto_approve=True
-            if auto_approve and payment.status != 'SUCCESS':
-                ref = res.get('reference') or payment.transaction_reference or payment.tx_ref
-                payment.approved_by = request.user
-                payment.approved_at = timezone.now()
-                payment.mark_as_success(
-                    chapa_ref=f"LINKSET_{res.get('provider_key', 'bank').upper()}_{ref}",
-                    raw_data=res,
-                    gateway_status='verified'
-                )
+            if res.get('verified'):
+                locked_payment.gateway_status = 'verified'
+                locked_payment.approval_notes = f"Verified by {res.get('provider')}: {res.get('message')}"
+                locked_payment.raw_response = json.dumps(res)
+
+                # Auto approve if requested by manager or auto_approve=True
+                if auto_approve and locked_payment.status != 'SUCCESS':
+                    ref = res.get('reference') or locked_payment.transaction_reference or locked_payment.tx_ref
+                    locked_payment.approved_by = request.user
+                    locked_payment.approved_at = timezone.now()
+                    locked_payment.mark_as_success(
+                        chapa_ref=f"LINKSET_{res.get('provider_key', 'bank').upper()}_{ref}",
+                        raw_data=res,
+                        gateway_status='verified'
+                    )
+                    approved_now = True
+                    transaction.on_commit(lambda: bump_live_version('orders'))
+                else:
+                    locked_payment.save()
             else:
-                payment.save()
-        else:
-            payment.gateway_status = 'verification_failed' if not res.get('ok') else 'pending_review'
-            payment.approval_notes = res.get('message', 'Bank verification could not confirm receipt.')
-            payment.raw_response = json.dumps(res)
-            payment.save()
+                locked_payment.gateway_status = 'verification_failed' if not res.get('ok') else 'pending_review'
+                locked_payment.approval_notes = res.get('message', 'Bank verification could not confirm receipt.')
+                locked_payment.raw_response = json.dumps(res)
+                locked_payment.save()
+
+            payment = locked_payment
+
+        if approved_now:
+            record_audit_event(
+                'payment.approved',
+                actor=request.user,
+                target_type='Payment',
+                target_id=payment.tx_ref,
+                details={'order_number': payment.order.order_number, 'payment_method': payment.payment_method, 'via': 'verify_bank'},
+                request=request,
+            )
 
         return Response({
             'ok': res.get('ok', False),

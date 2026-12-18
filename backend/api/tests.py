@@ -379,3 +379,90 @@ class LegacyEndpointWritePermissionsTests(TestCase):
 
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data['count'], 0)
+
+
+class ReservationAuthorizationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.owner = User.objects.create_user(
+            username='res_owner',
+            email='resowner@coffeereceipts.com',
+            phone='+251911111111',
+            password='Password123!',
+            role='CUSTOMER',
+        )
+        self.other = User.objects.create_user(
+            username='res_other',
+            email='resother@coffeereceipts.com',
+            phone='+251922222222',
+            password='Password123!',
+            role='CUSTOMER',
+        )
+        self.manager = User.objects.create_user(
+            username='res_manager',
+            email='resmgr@coffeereceipts.com',
+            phone='+251933333333',
+            password='Password123!',
+            role='MANAGER',
+            is_staff=True,
+        )
+        self.when = timezone.localtime(timezone.now() + timedelta(days=3)).replace(
+            hour=15, minute=0, second=0, microsecond=0,
+        )
+        self.reservation = TableReservation.objects.create(
+            user=self.owner,
+            name='Owner Booking',
+            contact_phone='+251911111111',
+            date_time=self.when,
+            party_size=2,
+            status='PENDING',
+        )
+
+    def test_customer_cannot_access_or_mutate_other_or_self_confirm_reservation(self):
+        # Other customer cannot retrieve/patch/delete via order_code query param bypass
+        self.client.force_authenticate(self.other)
+        get_other = self.client.get(
+            f'/api/v1/reservations/{self.reservation.id}/?order_code={self.reservation.order_code}'
+        )
+        self.assertEqual(get_other.status_code, status.HTTP_404_NOT_FOUND)
+
+        patch_other = self.client.patch(
+            f'/api/v1/reservations/{self.reservation.id}/?order_code={self.reservation.order_code}',
+            {'status': 'CANCELLED'},
+            format='json',
+        )
+        self.assertEqual(patch_other.status_code, status.HTTP_403_FORBIDDEN)
+
+        del_other = self.client.delete(
+            f'/api/v1/reservations/{self.reservation.id}/?order_code={self.reservation.order_code}'
+        )
+        self.assertEqual(del_other.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Owner cannot self-confirm via PATCH or POST status override
+        self.client.force_authenticate(self.owner)
+        patch_self = self.client.patch(
+            f'/api/v1/reservations/{self.reservation.id}/',
+            {'status': 'CONFIRMED'},
+            format='json',
+        )
+        self.assertEqual(patch_self.status_code, status.HTTP_403_FORBIDDEN)
+
+        post_confirmed = self.client.post('/api/v1/reservations/', {
+            'name': 'Self Confirm Attempt',
+            'contact_phone': '+251911111111',
+            'date_time': (self.when + timedelta(hours=3)).isoformat(),
+            'party_size': 2,
+            'status': 'CONFIRMED',
+        }, format='json')
+        self.assertEqual(post_confirmed.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(post_confirmed.data['status'], 'PENDING')
+
+        # Manager can confirm
+        self.client.force_authenticate(self.manager)
+        mgr_patch = self.client.patch(
+            f'/api/v1/reservations/{self.reservation.id}/',
+            {'status': 'CONFIRMED'},
+            format='json',
+        )
+        self.assertEqual(mgr_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(mgr_patch.data['status'], 'CONFIRMED')

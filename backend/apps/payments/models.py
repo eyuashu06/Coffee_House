@@ -225,16 +225,21 @@ class Payment(models.Model):
         self.save()
 
         # Update order status to CANCELLED
-        order = self.order
-        if order.status == 'PENDING_PAYMENT':
-            order.status = 'CANCELLED'
-            order.rejection_reason = reason
-            order.save()
-            OrderStatusHistory.objects.create(
-                order=order,
-                status='CANCELLED',
-                notes=reason,
-            )
+        from django.db import transaction
+        from apps.orders.models import Order, reverse_order_loyalty_points
+
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=self.order_id)
+            if order.status == 'PENDING_PAYMENT':
+                order.status = 'CANCELLED'
+                order.rejection_reason = reason
+                order.save(update_fields=['status', 'rejection_reason'])
+                reverse_order_loyalty_points(order, reverse_earned=False)
+                OrderStatusHistory.objects.create(
+                    order=order,
+                    status='CANCELLED',
+                    notes=reason,
+                )
 
     def record_checked(self, gateway_status, raw_data=''):
         """

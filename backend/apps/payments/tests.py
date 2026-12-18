@@ -971,3 +971,130 @@ class RefundPaymentAPITests(TestCase):
         self.assertEqual(allowed.status_code, status.HTTP_200_OK)
         self.assertTrue(allowed.data['pending_approval'])
 
+    def test_refund_completed_order_reverses_loyalty_and_cancels_order(self):
+        from apps.orders.models import OrderStatusHistory
+        from apps.reports.reporting import sales_summary
+
+        self.customer.loyalty_points = 50
+        self.customer.save(update_fields=['loyalty_points'])
+
+        order = Order.objects.create(
+            customer=self.customer,
+            order_number='ORD-REFUND-LOYALTY',
+            order_type='PICKUP',
+            contact_name='Loyalty Refund',
+            contact_phone='+251911555666',
+            subtotal_etb=Decimal('250.00'),
+            discount_etb=Decimal('50.00'),
+            total_amount_etb=Decimal('200.00'),
+            loyalty_points_used=50,
+            status='READY',
+        )
+        pay = Payment.objects.create(
+            order=order,
+            tx_ref='TX-REFUND-LOY-1',
+            payment_method='telebirr',
+            amount_etb=Decimal('200.00'),
+            status='SUCCESS',
+        )
+        order.status = 'COMPLETED'
+        order.save(update_fields=['status'])
+        OrderStatusHistory.objects.create(order=order, status='COMPLETED')
+
+        order.refresh_from_db()
+        self.customer.refresh_from_db()
+        self.assertTrue(order.loyalty_awarded)
+        self.assertEqual(order.loyalty_points_earned, 4)
+        self.assertEqual(self.customer.loyalty_points, 54)
+
+        self.client.force_authenticate(self.manager)
+        res = self.client.post(f'/api/v1/payments/{pay.id}/refund/', {'reason': 'Quality issue'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        order.refresh_from_db()
+        self.customer.refresh_from_db()
+        self.assertEqual(order.status, 'CANCELLED')
+        self.assertFalse(order.loyalty_awarded)
+        self.assertEqual(order.loyalty_points_earned, 0)
+        self.assertEqual(order.loyalty_points_used, 0)
+        # 54 + 50 (restored) - 4 (clawed back) = 100
+        self.assertEqual(self.customer.loyalty_points, 100)
+        self.assertEqual(sales_summary(30)['orders'], 1)  # Only self.order in setUp remains paid
+
+    def test_verify_bank_auto_approve_audits_and_reject_guards_settled(self):
+        from unittest import mock
+        from apps.core.models import AuditLog
+
+        pending_order = Order.objects.create(
+            customer=self.customer,
+            order_number='ORD-BANK-AUTO-1',
+            order_type='PICKUP',
+            contact_name='Bank Auto',
+            contact_phone='+251911555666',
+            subtotal_etb=Decimal('200.00'),
+            total_amount_etb=Decimal('200.00'),
+            loyalty_points_used=20,
+            status='PENDING_PAYMENT',
+        )
+        pending_pay = Payment.objects.create(
+            order=pending_order,
+            tx_ref='TX-BANK-AUTO-1',
+            transaction_reference='FT-AUTO-1',
+            payment_method='cbe_birr',
+            amount_etb=Decimal('200.00'),
+            status='PENDING',
+        )
+
+        # Rejecting already-settled self.payment fails
+        self.client.force_authenticate(self.manager)
+        reject_settled = self.client.post(f'/api/v1/payments/{self.payment.id}/reject/', {'reason': 'Invalid'}, format='json')
+        self.assertEqual(reject_settled.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Verify-bank auto_approve marks payment SUCCESS, moves order PLACED, and emits audit log
+        with mock.patch('apps.payments.views.is_links_et_configured', return_value=True), \
+             mock.patch('apps.payments.views.verify_receipt', return_value={
+                 'ok': True, 'verified': True, 'provider': 'CBE', 'provider_key': 'cbe',
+                 'reference': 'FT-AUTO-1', 'message': 'Verified',
+             }):
+            v_res = self.client.post(f'/api/v1/payments/{pending_pay.id}/verify-bank/', {
+                'auto_approve': True,
+            }, format='json')
+        self.assertEqual(v_res.status_code, status.HTTP_200_OK)
+        pending_pay.refresh_from_db()
+        pending_order.refresh_from_db()
+        self.assertEqual(pending_pay.status, 'SUCCESS')
+        self.assertEqual(pending_order.status, 'PLACED')
+        self.assertTrue(AuditLog.objects.filter(action='payment.approved', target_id='TX-BANK-AUTO-1').exists())
+
+        # Rejecting pending payment with cancel_order=True restores loyalty points
+        self.customer.loyalty_points = 10
+        self.customer.save(update_fields=['loyalty_points'])
+        cancel_order = Order.objects.create(
+            customer=self.customer,
+            order_number='ORD-REJ-LOY-1',
+            order_type='PICKUP',
+            contact_name='Reject Loy',
+            contact_phone='+251911555666',
+            subtotal_etb=Decimal('150.00'),
+            total_amount_etb=Decimal('130.00'),
+            loyalty_points_used=20,
+            status='PENDING_PAYMENT',
+        )
+        cancel_pay = Payment.objects.create(
+            order=cancel_order,
+            tx_ref='TX-REJ-LOY-1',
+            payment_method='telebirr',
+            amount_etb=Decimal('130.00'),
+            status='PENDING',
+        )
+        rej_res = self.client.post(f'/api/v1/payments/{cancel_pay.id}/reject/', {
+            'reason': 'Invalid ref',
+            'cancel_order': True,
+        }, format='json')
+        self.assertEqual(rej_res.status_code, status.HTTP_200_OK)
+        cancel_order.refresh_from_db()
+        self.customer.refresh_from_db()
+        self.assertEqual(cancel_order.status, 'CANCELLED')
+        self.assertEqual(cancel_order.loyalty_points_used, 0)
+        self.assertEqual(self.customer.loyalty_points, 30)
+

@@ -932,5 +932,35 @@ class AccountSelfDeletionTests(TestCase):
         self.manager.refresh_from_db()
         self.assertTrue(self.manager.is_active)
 
+    @override_settings(DEBUG=False, TESTING=False, ALLOW_OTP_DEBUG_FALLBACK=False, REQUIRE_EMAIL_MX=False)
+    def test_otp_send_does_not_leak_debug_otp_in_production_on_failure(self):
+        from unittest import mock
+
+        with mock.patch(
+            'apps.accounts.views.send_otp_sms',
+            return_value=(False, {'error': 'gateway down'}),
+        ):
+            otp_res = self.client.post('/api/v1/auth/phone-otp/send/', {
+                'phone': '+251912345688',
+                'name': 'Prod User',
+            }, format='json')
+        self.assertEqual(otp_res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertNotIn('debug_otp', otp_res.data)
+
+        with mock.patch(
+            'apps.accounts.views.send_otp_sms',
+            return_value=(False, {'error': 'gateway down'}),
+        ), mock.patch('apps.accounts.views._send_signup_otp_email', return_value=False):
+            reg_res = self.client.post('/api/v1/auth/register/', {
+                'username': 'prodsignup',
+                'email': 'prodsignup@coffeereceipts.com',
+                'phone': '+251912345689',
+                'first_name': 'Prod',
+                'last_name': 'User',
+                'password': 'Password123!',
+            }, format='json')
+        self.assertEqual(reg_res.status_code, status.HTTP_201_CREATED)
+        self.assertNotIn('debug_otp', reg_res.data)
+
 
 

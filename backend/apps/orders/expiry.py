@@ -20,7 +20,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from .models import Order, OrderStatusHistory
+from .models import Order, OrderStatusHistory, reverse_order_loyalty_points
 
 #: Set on the order so a customer reading it later knows why it closed.
 EXPIRY_REASON = 'Payment was not received before the order expired.'
@@ -86,7 +86,8 @@ def expire_unpaid_orders(older_than_minutes=None, now=None):
     cutoff = now - timedelta(minutes=window)
 
     candidates = (
-        Order.objects.filter(status='PENDING_PAYMENT', created_at__lte=cutoff)
+        Order.objects.select_for_update()
+        .filter(status='PENDING_PAYMENT', created_at__lte=cutoff)
         .prefetch_related('payments')
         .order_by('created_at')
     )
@@ -99,6 +100,7 @@ def expire_unpaid_orders(older_than_minutes=None, now=None):
         order.status = 'EXPIRED'
         order.rejection_reason = EXPIRY_REASON
         order.save(update_fields=['status', 'rejection_reason'])
+        reverse_order_loyalty_points(order, reverse_earned=False)
 
         # The history entry is what tells the customer their order closed, and what
         # tells the manager this was not something the staff cancelled.
@@ -109,5 +111,9 @@ def expire_unpaid_orders(older_than_minutes=None, now=None):
             notes=EXPIRY_REASON,
         )
         expired += 1
+
+    if expired > 0:
+        from apps.core.live import bump_live_version
+        transaction.on_commit(lambda: bump_live_version('orders'))
 
     return expired

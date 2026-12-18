@@ -202,3 +202,40 @@ class CategoryCrudAndMenuSortingTests(TestCase):
         self.assertEqual(new_items[0]['id'], self.cheap.id)
         self.assertTrue(new_items[0]['is_new'])
 
+    def test_menu_item_create_update_delete_and_audit(self):
+        from apps.core.models import AuditLog
+
+        self.client.force_authenticate(self.customer)
+        denied = self.client.post('/api/v1/menu/items/', {
+            'name': 'Blocked Latte',
+            'category_id': self.cat.id,
+            'base_price_etb': '150.00',
+        }, format='json')
+        self.assertEqual(denied.status_code, 403)
+
+        self.client.force_authenticate(self.manager)
+        created = self.client.post('/api/v1/menu/items/', {
+            'name': 'Harar Pour Over',
+            'description': 'Floral single-origin pour over.',
+            'category_id': self.cat.id,
+            'base_price_etb': '210.00',
+            'is_available': True,
+        }, format='json')
+        self.assertEqual(created.status_code, 201)
+        item_id = created.data['id']
+        self.assertTrue(AuditLog.objects.filter(action='menu_item.created', target_id=str(item_id)).exists())
+
+        updated = self.client.patch(f'/api/v1/menu/items/{item_id}/', {
+            'is_available': False,
+            'base_price_etb': '230.00',
+        }, format='json')
+        self.assertEqual(updated.status_code, 200)
+        self.assertFalse(updated.data['is_available'])
+        self.assertEqual(Decimal(str(updated.data['base_price_etb'])), Decimal('230.00'))
+        self.assertTrue(AuditLog.objects.filter(action='menu_item.updated', target_id=str(item_id)).exists())
+
+        deleted = self.client.delete(f'/api/v1/menu/items/{item_id}/')
+        self.assertEqual(deleted.status_code, 204)
+        self.assertFalse(MenuItem.objects.filter(pk=item_id).exists())
+        self.assertTrue(AuditLog.objects.filter(action='menu_item.deleted', target_id=str(item_id)).exists())
+

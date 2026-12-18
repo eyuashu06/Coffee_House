@@ -736,6 +736,27 @@ class ReorderApiTests(TestCase):
         venue.is_open = True
         venue.save()
 
+    def test_reorder_uses_live_price_and_rejects_unavailable_or_deleted_items(self):
+        self.client.force_authenticate(self.customer)
+
+        # Live menu price change is reflected on reorder
+        self.item.base_price_etb = Decimal('180.00')
+        self.item.save(update_fields=['base_price_etb'])
+        live_res = self.client.post(f'/api/v1/orders/{self.order.id}/reorder/')
+        self.assertEqual(live_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(str(live_res.data['total_amount_etb'])), Decimal('360.00'))
+
+        # Sold-out item cannot be reordered
+        self.item.is_available = False
+        self.item.save(update_fields=['is_available'])
+        sold_out_res = self.client.post(f'/api/v1/orders/{self.order.id}/reorder/')
+        self.assertEqual(sold_out_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Deleted menu item cannot be reordered
+        self.item.delete()
+        deleted_res = self.client.post(f'/api/v1/orders/{self.order.id}/reorder/')
+        self.assertEqual(deleted_res.status_code, status.HTTP_400_BAD_REQUEST)
+
 
 
 class RestaurantSettingsApiTests(TestCase):
@@ -1186,6 +1207,59 @@ class RemainingSRSOrdersTests(TestCase):
         self.customer.refresh_from_db()
         self.assertEqual(self.customer.loyalty_points, 74)
 
+    def test_loyalty_points_rollback_on_failure_and_restore_on_cancel_and_expiry(self):
+        from apps.orders.expiry import expire_unpaid_orders
+
+        # 1. Atomic rollback if order line creation raises
+        self.client.force_authenticate(self.customer)
+        with mock.patch('apps.orders.serializers.OrderItem.objects.create', side_effect=RuntimeError('line error')):
+            with self.assertRaises(RuntimeError):
+                self.client.post('/api/v1/orders/', {
+                    'order_type': 'PICKUP',
+                    'contact_name': 'Rollback Tester',
+                    'contact_phone': '+251911777888',
+                    'redeem_points': 40,
+                    'items': [{'menu_item': self.item.id, 'quantity': 1}],
+                }, format='json')
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.loyalty_points, 120)
+
+        # 2. Customer cancellation restores redeemed points idempotently
+        res = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'Cancel Tester',
+            'contact_phone': '+251911777888',
+            'redeem_points': 50,
+            'items': [{'menu_item': self.item.id, 'quantity': 1}],
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        order_id = res.data['id']
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.loyalty_points, 70)
+
+        cancel_res = self.client.post(f'/api/v1/orders/{order_id}/cancel/', {'reason': 'Changed mind'}, format='json')
+        self.assertEqual(cancel_res.status_code, status.HTTP_200_OK)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.loyalty_points, 120)
+
+        # 3. Expiry restores redeemed points
+        res2 = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'Expire Tester',
+            'contact_phone': '+251911777888',
+            'redeem_points': 30,
+            'items': [{'menu_item': self.item.id, 'quantity': 1}],
+        }, format='json')
+        self.assertEqual(res2.status_code, status.HTTP_201_CREATED)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.loyalty_points, 90)
+
+        Order.objects.filter(pk=res2.data['id']).update(created_at=timezone.now() - timedelta(minutes=60))
+        expired_count = expire_unpaid_orders()
+        self.assertGreaterEqual(expired_count, 1)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.loyalty_points, 120)
+
     def test_order_rating_and_long_wait_alerts(self):
         old_time = timezone.now() - timedelta(minutes=55)
         order = Order.objects.create(
@@ -1393,4 +1467,67 @@ class DeliveryZoneAndTaxSettingsTests(TestCase):
         }, format='json')
         self.assertEqual(paused_res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
 
+    def test_update_status_to_placed_confirms_pending_payment(self):
+        from apps.payments.models import Payment
+
+        order = Order.objects.create(
+            order_number='ORD-TIME-CHECK',
+            customer=self.customer,
+            order_type='PICKUP',
+            contact_name='Time Tester',
+            contact_phone='+251911223344',
+            subtotal_etb=Decimal('200.00'),
+            total_amount_etb=Decimal('200.00'),
+            status='PENDING_PAYMENT',
+        )
+        payment = Payment.objects.create(
+            order=order,
+            tx_ref='TX-PENDING-MANUAL-1',
+            amount_etb=Decimal('200.00'),
+            payment_method='telebirr',
+            status='PENDING',
+        )
+
+        self.client.force_authenticate(self.manager)
+        res = self.client.post(f'/api/v1/orders/{order.id}/update_status/', {
+            'status': 'PLACED',
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        order.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual(order.status, 'PLACED')
+        self.assertEqual(payment.status, 'SUCCESS')
+
+    def test_order_line_rejects_missing_menu_item_and_strips_extra_keys(self):
+        self.client.force_authenticate(self.customer)
+
+        missing_item_res = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'Price Tester',
+            'contact_phone': '+251911223344',
+            'items': [{'item_name': 'Free Coffee', 'quantity': 1, 'unit_price_etb': '0.01'}],
+        }, format='json')
+        self.assertEqual(missing_item_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        unknown_item_res = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'Price Tester',
+            'contact_phone': '+251911223344',
+            'items': [{'menu_item': 999999, 'quantity': 1, 'unit_price_etb': '0.01'}],
+        }, format='json')
+        self.assertEqual(unknown_item_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        extra_keys_res = self.client.post('/api/v1/orders/', {
+            'order_type': 'PICKUP',
+            'contact_name': 'Safe Keys',
+            'contact_phone': '+251911223344',
+            'items': [{
+                'menu_item': self.item.id,
+                'quantity': 2,
+                'unexpected_kwarg': 'should_be_ignored',
+                'id': 99999,
+            }],
+        }, format='json')
+        self.assertEqual(extra_keys_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Decimal(str(extra_keys_res.data['total_amount_etb'])), Decimal('400.00'))
 

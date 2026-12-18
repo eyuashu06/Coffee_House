@@ -112,6 +112,15 @@ def _send_signup_otp_email(email, display_name, otp_code):
         return False
 
 
+def _allow_debug_otp():
+    """Return True only when OTP codes may safely be surfaced in API responses."""
+    return bool(
+        getattr(settings, 'DEBUG', False)
+        or getattr(settings, 'TESTING', False)
+        or getattr(settings, 'ALLOW_OTP_DEBUG_FALLBACK', False)
+    )
+
+
 def _dispatch_signup_otp(signup_otp, otp_code):
     """Send signup 6-digit OTP via SMS and email and return response payload."""
     sms_sent, sms_details = send_otp_sms(signup_otp.phone, otp_code)
@@ -128,18 +137,20 @@ def _dispatch_signup_otp(signup_otp, otp_code):
         'email_dispatched': email_sent,
     }
 
-    is_debug = getattr(settings, 'DEBUG', False) or getattr(settings, 'TESTING', False)
-    if is_debug or (not sms_sent and not email_sent):
+    allow_debug = _allow_debug_otp()
+    if allow_debug:
         payload['debug_otp'] = otp_code
-        if not sms_sent and not email_sent:
-            logger.warning(
-                'Signup OTP delivery fallback triggered for %s (sms_details=%s)',
-                signup_otp.phone,
-                sms_details,
-            )
-            payload['sms_note'] = (
-                'OTP delivery is temporarily unavailable. Use the verification code shown above.'
-            )
+    if not sms_sent and not email_sent:
+        logger.warning(
+            'Signup OTP delivery failed for %s (sms_details=%s)',
+            signup_otp.phone,
+            sms_details,
+        )
+        payload['sms_note'] = (
+            'OTP delivery is temporarily unavailable. Use the verification code shown above.'
+            if allow_debug
+            else 'OTP delivery is temporarily unavailable. Please try again shortly.'
+        )
     return payload
 
 
@@ -1013,8 +1024,7 @@ class PhoneOTPSendView(APIView):
             'sms_dispatched': sms_sent,
         }
 
-        # If in debug mode or testing or if gateway reported an issue (country or sender ID), include helper hint
-        is_debug = getattr(settings, 'DEBUG', False) or getattr(settings, 'TESTING', False)
+        allow_debug = _allow_debug_otp()
         gw_error_code = None
         if isinstance(sms_details, dict):
             err_val = sms_details.get('error')
@@ -1024,7 +1034,23 @@ class PhoneOTPSendView(APIView):
                 or (det_val.get('code') if isinstance(det_val, dict) else None)
             )
 
-        if is_debug or not sms_sent:
+        if not sms_sent and not allow_debug:
+            logger.warning(
+                'OTP SMS delivery failed in production (code=%s, details=%s)',
+                gw_error_code,
+                sms_details,
+            )
+            return Response(
+                {
+                    'success': False,
+                    'error': 'SMS delivery is temporarily unavailable. Please try again shortly.',
+                    'phone': norm_phone,
+                    'sms_dispatched': False,
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        if allow_debug:
             resp_payload['debug_otp'] = otp_code
             if not sms_sent:
                 logger.warning(

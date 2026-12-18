@@ -295,20 +295,20 @@ class TableReservationViewSet(viewsets.ModelViewSet):
         code = self.request.query_params.get('order_code', '').strip() or search
 
         if not user or not user.is_authenticated:
-            # Allow guest lookup of an exact reservation code without exposing entire list
-            if code and (code.upper().startswith('RES-') or len(code) >= 6):
+            # Allow guest lookup of an exact reservation code on list without exposing entire list
+            if self.action == 'list' and code and (code.upper().startswith('RES-') or len(code) >= 6):
                 return TableReservation.objects.filter(order_code__iexact=code)
             return TableReservation.objects.none()
 
         if user.role in ['MANAGER', 'ADMIN'] or user.is_superuser:
             qs = TableReservation.objects.all()
         else:
-            if code and code.upper().startswith('RES-'):
+            if self.action == 'list' and code and code.upper().startswith('RES-'):
                 qs = TableReservation.objects.filter(models.Q(user=user) | models.Q(order_code__iexact=code))
             else:
                 qs = TableReservation.objects.filter(user=user)
 
-        if search:
+        if search and self.action == 'list':
             qs = qs.filter(
                 models.Q(order_code__icontains=search)
                 | models.Q(name__icontains=search)
@@ -318,12 +318,14 @@ class TableReservationViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         from rest_framework import permissions
+        from apps.accounts.permissions import IsManager
         # Reading by exact reservation code (`list`) and checking slot availability
-        # (`availability`) stay public. Creating or modifying a reservation requires
-        # an authenticated account (obtained via sign-in or phone OTP verification)
-        # so unverified guests cannot place bookings into the admin queue.
+        # (`availability`) stay public. Creating or retrieving own reservations requires
+        # an authenticated account; updating or deleting reservations is staff-only.
         if self.action in ['list', 'availability']:
             return [permissions.AllowAny()]
+        if self.action in ['update', 'partial_update', 'destroy']:
+            return [IsManager()]
         return [permissions.IsAuthenticated()]
 
     @action(detail=False, methods=['get'])
@@ -439,10 +441,14 @@ class TableReservationViewSet(viewsets.ModelViewSet):
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
+        save_kwargs = {}
         if self.request.user.is_authenticated:
-            instance = serializer.save(user=self.request.user)
+            save_kwargs['user'] = self.request.user
+            if not self.request.user.is_manager_or_admin():
+                save_kwargs['status'] = 'PENDING'
         else:
-            instance = serializer.save()
+            save_kwargs['status'] = 'PENDING'
+        instance = serializer.save(**save_kwargs)
         bump_live_version('reservations')
         record_audit_event(
             'reservation.created',

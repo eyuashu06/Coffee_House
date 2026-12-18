@@ -1,17 +1,18 @@
 import base64
+import time
 
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Prefetch
 from django.http import FileResponse, HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 
-from .models import Order, DeliveryZone, RestaurantSettings, OrderStatusHistory, HolidayClosure
+from .models import Order, DeliveryZone, RestaurantSettings, OrderStatusHistory, HolidayClosure, reverse_order_loyalty_points
 from .serializers import (
     OrderSerializer,
     DeliveryZoneSerializer,
@@ -55,25 +56,26 @@ class OrderViewSet(viewsets.ModelViewSet):
         self.throttle_scope = 'order_create'
         return [ScopedThrottle()]
 
+    @staticmethod
+    def _closed_store_response(venue):
+        holiday = venue.active_holiday_closure()
+        if holiday:
+            msg = f"We are closed today ({holiday.reason})."
+        elif venue.busy_mode and venue.busy_pause_orders:
+            msg = 'Our kitchen is temporarily paused due to high order volume. Please try again in a few minutes.'
+        else:
+            msg = (
+                'We are closed right now and are not accepting orders. '
+                'Our opening hours are ' + venue.effective_opening_hours
+            )
+        return Response({'error': msg}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
     def create(self, request, *args, **kwargs):
         # A closed cafe must not accept web orders (FR-C5). The assistant already
         # refuses; without this the checkout button still created them.
         venue = RestaurantSettings.get_settings()
         if not venue.is_currently_open:
-            holiday = venue.active_holiday_closure()
-            if holiday:
-                msg = f"We are closed today ({holiday.reason})."
-            elif venue.busy_mode and venue.busy_pause_orders:
-                msg = 'Our kitchen is temporarily paused due to high order volume. Please try again in a few minutes.'
-            else:
-                msg = (
-                    'We are closed right now and are not accepting orders. '
-                    'Our opening hours are ' + venue.effective_opening_hours
-                )
-            return Response(
-                {'error': msg},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
+            return self._closed_store_response(venue)
 
         # Retry briefly with exponential backoff if database file lock contends under burst
         max_retries = 3
@@ -240,7 +242,7 @@ class OrderViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        order = self.get_object()
+        order_obj = self.get_object()
         new_status = request.data.get('status')
         # Prep time can be corrected without moving the order along, so a same-status
         # request is a legitimate no-op rather than an illegal transition.
@@ -251,18 +253,6 @@ class OrderViewSet(viewsets.ModelViewSet):
                 {'error': f'Invalid status. Must be one of {valid_statuses}'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-
-        # Only legal moves are accepted (SRS 5.2). A closed order never reopens, and
-        # an order cannot jump from PLACED straight to COMPLETED skipping the kitchen.
-        is_noop = new_status == order.status
-        if not is_noop:
-            try:
-                assert_transition(order.status, new_status)
-            except InvalidTransition as exc:
-                return Response(
-                    {'error': str(exc)},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
 
         # Accepting an order commits to a prep time, so the customer can be told when
         # it will be ready. Only staff-supplied values are honoured, and only upward.
@@ -281,51 +271,69 @@ class OrderViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-        if is_noop and prep_minutes is None:
-            return Response(
-                OrderSerializer(order, context={'request': request}).data,
-                status=status.HTTP_200_OK
-            )
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=order_obj.pk)
 
-        if not is_noop:
-            order.status = new_status
-            order.step_started_at = timezone.now()
-        if new_status == 'PLACED':
-            if not order.placed_at:
-                order.placed_at = timezone.now()
-            if not order.step_started_at:
-                order.step_started_at = timezone.now()
-            # If manager manually confirms order to PLACED, mark pending payment as success if exists
-            pending_pay = order.payments.filter(status='PENDING').order_by('-created_at').first()
-            if pending_pay:
-                pending_pay.approved_by = request.user
-                pending_pay.approved_at = timezone.now()
-                pending_pay.mark_as_success(
-                    chapa_ref=f"MANUAL_PLACED_{request.user.username}_{int(time.time())}",
-                    raw_data=f"Approved via update_status by {request.user.username}",
-                    gateway_status='approved'
+            # Only legal moves are accepted (SRS 5.2). A closed order never reopens, and
+            # an order cannot jump from PLACED straight to COMPLETED skipping the kitchen.
+            is_noop = new_status == order.status
+            if not is_noop:
+                try:
+                    assert_transition(order.status, new_status)
+                except InvalidTransition as exc:
+                    return Response(
+                        {'error': str(exc)},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+            if is_noop and prep_minutes is None:
+                return Response(
+                    OrderSerializer(order, context={'request': request}).data,
+                    status=status.HTTP_200_OK
                 )
-        if new_status in ['REJECTED', 'CANCELLED']:
-            reason = request.data.get('rejection_reason') or request.data.get('notes')
-            if reason:
-                order.rejection_reason = reason
-        if prep_minutes is not None:
-            order.estimated_prep_minutes = prep_minutes
 
-        order.save()
+            if not is_noop:
+                order.status = new_status
+                order.step_started_at = timezone.now()
+            if new_status == 'PLACED':
+                if not order.placed_at:
+                    order.placed_at = timezone.now()
+                if not order.step_started_at:
+                    order.step_started_at = timezone.now()
+                # If manager manually confirms order to PLACED, mark pending payment as success if exists
+                pending_pay = order.payments.select_for_update().filter(status='PENDING').order_by('-created_at').first()
+                if pending_pay:
+                    pending_pay.approved_by = request.user
+                    pending_pay.approved_at = timezone.now()
+                    pending_pay.mark_as_success(
+                        chapa_ref=f"MANUAL_PLACED_{request.user.username}_{int(time.time())}",
+                        raw_data=f"Approved via update_status by {request.user.username}",
+                        gateway_status='approved'
+                    )
+            if new_status in ['REJECTED', 'CANCELLED']:
+                reason = request.data.get('rejection_reason') or request.data.get('notes')
+                if reason:
+                    order.rejection_reason = reason
+            if prep_minutes is not None:
+                order.estimated_prep_minutes = prep_minutes
 
-        # A no-op status change is still logged, because the prep time moved and the
-        # customer is about to be told a different ready time.
-        OrderStatusHistory.objects.create(
-            order=order,
-            status=new_status,
-            changed_by=request.user,
-            notes=request.data.get(
-                'notes',
-                'Prep time updated' if is_noop else f'Status changed to {new_status}',
+            order.save()
+            if new_status in ['REJECTED', 'CANCELLED']:
+                reverse_order_loyalty_points(order, reverse_earned=False)
+
+            # A no-op status change is still logged, because the prep time moved and the
+            # customer is about to be told a different ready time.
+            OrderStatusHistory.objects.create(
+                order=order,
+                status=new_status,
+                changed_by=request.user,
+                notes=request.data.get(
+                    'notes',
+                    'Prep time updated' if is_noop else f'Status changed to {new_status}',
+                )
             )
-        )
-        bump_live_version('orders')
+            transaction.on_commit(lambda: bump_live_version('orders'))
+
         record_audit_event(
             'order.status_updated',
             actor=request.user,
@@ -346,37 +354,41 @@ class OrderViewSet(viewsets.ModelViewSet):
         Customer cancellation window: only PENDING_PAYMENT and PLACED orders can
         be cancelled online; once ACCEPTED / PREPARING, customer must contact support.
         """
-        order = self.get_object()
-        if not request.user.is_manager_or_admin() and order.customer != request.user:
+        order_obj = self.get_object()
+        if not request.user.is_manager_or_admin() and order_obj.customer != request.user:
             return Response(
                 {'error': 'You do not have permission to cancel this order.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if order.status not in ('PENDING_PAYMENT', 'PLACED'):
-            return Response(
-                {'error': 'Once preparing, contact support to cancel.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            assert_transition(order.status, 'CANCELLED')
-        except InvalidTransition as exc:
-            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-
         reason = (request.data.get('reason') or 'Cancelled by customer').strip()[:255]
-        order.status = 'CANCELLED'
-        order.step_started_at = timezone.now()
-        order.rejection_reason = reason
-        order.save(update_fields=['status', 'step_started_at', 'rejection_reason'])
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=order_obj.pk)
+            if order.status not in ('PENDING_PAYMENT', 'PLACED'):
+                return Response(
+                    {'error': 'Once preparing, contact support to cancel.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        OrderStatusHistory.objects.create(
-            order=order,
-            status='CANCELLED',
-            changed_by=request.user,
-            notes=reason,
-        )
-        bump_live_version('orders')
+            try:
+                assert_transition(order.status, 'CANCELLED')
+            except InvalidTransition as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+            order.status = 'CANCELLED'
+            order.step_started_at = timezone.now()
+            order.rejection_reason = reason
+            order.save(update_fields=['status', 'step_started_at', 'rejection_reason'])
+            reverse_order_loyalty_points(order, reverse_earned=False)
+
+            OrderStatusHistory.objects.create(
+                order=order,
+                status='CANCELLED',
+                changed_by=request.user,
+                notes=reason,
+            )
+            transaction.on_commit(lambda: bump_live_version('orders'))
+
         record_audit_event(
             'order.cancelled',
             actor=request.user,
@@ -396,24 +408,12 @@ class OrderViewSet(viewsets.ModelViewSet):
         """
         One-tap reorder (SRS FR-O8).
 
-        Duplicates an existing order's items and configuration into a new PENDING_PAYMENT order.
+        Re-validates item availability, live menu/zone pricing, tax, and venue limits
+        via `OrderSerializer` and creates a new PENDING_PAYMENT order.
         """
         venue = RestaurantSettings.get_settings()
         if not venue.is_currently_open:
-            holiday = venue.active_holiday_closure()
-            if holiday:
-                msg = f"We are closed today ({holiday.reason})."
-            elif venue.busy_mode and venue.busy_pause_orders:
-                msg = 'Our kitchen is temporarily paused due to high order volume. Please try again in a few minutes.'
-            else:
-                msg = (
-                    'We are closed right now and are not accepting orders. '
-                    'Our opening hours are ' + venue.effective_opening_hours
-                )
-            return Response(
-                {'error': msg},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
+            return self._closed_store_response(venue)
 
         original_order = self.get_object()
 
@@ -423,69 +423,58 @@ class OrderViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        import uuid
-        from django.db import transaction
-        from apps.orders.models import OrderItem, OrderItemAddOn
+        orig_items = list(original_order.items.select_related('menu_item').prefetch_related('add_ons'))
+        if not orig_items:
+            return Response(
+                {'error': 'Original order has no items to reorder.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        today_str = timezone.now().strftime('%Y%m%d')
-        unique_suffix = uuid.uuid4().hex[:4].upper()
-        order_number = f"ORD-{today_str}-{unique_suffix}"
+        for item in orig_items:
+            if item.menu_item is None:
+                return Response(
+                    {'error': f"'{item.item_name}' is no longer available on the menu."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        payload = {
+            'order_type': original_order.order_type,
+            'table_number': original_order.table_number,
+            'delivery_zone': original_order.delivery_zone_id,
+            'delivery_address': original_order.delivery_address,
+            'contact_name': (
+                original_order.contact_name
+                or (request.user.get_full_name() if hasattr(request.user, 'get_full_name') else '')
+                or request.user.username
+            ),
+            'contact_phone': original_order.contact_phone or getattr(request.user, 'phone', ''),
+            'notes': original_order.notes,
+            'items': [
+                {
+                    'menu_item': item.menu_item_id,
+                    'variant_name': item.variant_name,
+                    'quantity': item.quantity,
+                    'temperature': item.temperature,
+                    'milk_choice': item.milk_choice,
+                    'notes': item.notes,
+                    'add_ons': [{'add_on_name': a.add_on_name} for a in item.add_ons.all()],
+                }
+                for item in orig_items
+            ],
+        }
+
+        serializer = OrderSerializer(data=payload, context={'request': request})
+        serializer.is_valid(raise_exception=True)
 
         with transaction.atomic():
-            tax_rate = venue.tax_rate_percent or 0
-            from decimal import Decimal
-            subtotal = Decimal(str(original_order.subtotal_etb))
-            delivery_fee = Decimal(str(original_order.delivery_fee_etb or '0.00'))
-            tax_rate_dec = Decimal(str(tax_rate))
-            tax_etb = (
-                (subtotal * tax_rate_dec / Decimal('100')).quantize(Decimal('0.01'))
-                if tax_rate_dec > Decimal('0.00')
-                else Decimal('0.00')
-            )
-            new_order = Order.objects.create(
-                order_number=order_number,
-                customer=request.user,
-                order_type=original_order.order_type,
-                table_number=original_order.table_number,
-                delivery_zone=original_order.delivery_zone,
-                delivery_address=original_order.delivery_address,
-                contact_name=original_order.contact_name or (request.user.get_full_name() if hasattr(request.user, 'get_full_name') else '') or request.user.username,
-                contact_phone=original_order.contact_phone or getattr(request.user, 'phone', ''),
-                notes=original_order.notes,
-                status='PENDING_PAYMENT',
-                subtotal_etb=subtotal,
-                tax_rate_percent=tax_rate_dec,
-                tax_etb=tax_etb,
-                delivery_fee_etb=delivery_fee,
-                total_amount_etb=subtotal + tax_etb + delivery_fee,
-            )
-
-            for item in original_order.items.all():
-                new_item = OrderItem.objects.create(
-                    order=new_order,
-                    menu_item=item.menu_item,
-                    item_name=item.item_name,
-                    variant_name=item.variant_name,
-                    unit_price_etb=item.unit_price_etb,
-                    quantity=item.quantity,
-                    subtotal_etb=item.subtotal_etb,
-                    temperature=item.temperature,
-                    milk_choice=item.milk_choice,
-                    notes=item.notes,
-                )
-                for add_on in item.add_ons.all():
-                    OrderItemAddOn.objects.create(
-                        order_item=new_item,
-                        add_on_name=add_on.add_on_name,
-                        price_etb=add_on.price_etb,
-                    )
-
+            new_order = serializer.save()
             OrderStatusHistory.objects.create(
                 order=new_order,
                 status='PENDING_PAYMENT',
                 changed_by=request.user,
                 notes=f'Reordered from {original_order.order_number}'
             )
+            transaction.on_commit(lambda: bump_live_version('orders'))
 
         return Response(
             OrderSerializer(new_order, context={'request': request}).data,
